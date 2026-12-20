@@ -1,0 +1,24 @@
+@import "tailwindcss";
+@import "../kit/theme.css";
+@import "../kit/components.css";
+@source "../app/index.html";
+@source "../app/js";
+
+@layer base {
+  html, body { height: 100%; }
+  main .grid > *, main .flex > * { min-width: 0; }
+  claude-people, claude-comment, claude-share { --claude-font-family: Inter, system-ui, sans-serif; --claude-radius: 8px; --claude-height: 32px; }
+}
+@layer components {
+  .scroll-thin::-webkit-scrollbar { height: 8px; width: 8px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: #e5e5e5; border-radius: 9999px; }
+  .sheet { height: 100dvh; }
+  .sidebar { transition: width 160ms var(--ease-out-soft), padding 160ms var(--ease-out-soft); }
+  .sidebar.is-collapsed { width: 3.75rem; padding: 0.75rem 0.5rem; }
+  .sidebar.is-collapsed .nav-label, .sidebar.is-collapsed .nav-section, .sidebar.is-collapsed .side-only { display: none; }
+  .sidebar.is-collapsed .nav-item { justify-content: center; padding: 0; }
+  .sidebar.is-collapsed .nav-count { position: absolute; top: 5px; right: 7px; min-width: 0; width: 8px; height: 8px; padding: 0; font-size: 0; }
+  .sidebar.is-collapsed .nav-count.bg-danger-tint { background: var(--color-danger); }
+  .sidebar.is-collapsed .nav-count.bg-brand-tint { background: var(--color-brand); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+}
