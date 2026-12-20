@@ -7,6 +7,16 @@ const KEY = "fieldcrm.v1";
 let S = load();
 const subs = new Set();
 
+// Signed-in mode. R is the server: every write to a core record (account, site, contact, deal,
+// stakeholder, note, task, visit, quote) is applied here first, then sent to the API. When the API
+// refuses, the app reloads the org from the server, so the screen never shows what wasn't saved.
+let R = null, cloudKey = null;
+export const isCloud = () => !!R;
+/** Switch to an organization loaded from the server. `key` keeps this browser's local-only extras. */
+export function enterCloud(state, remote, key) { S = state; R = remote; cloudKey = key; notify(); }
+/** Replace the server-owned data after a resync, keeping what the user is looking at. */
+export function replaceState(state) { S = state; notify(); }
+
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
@@ -17,9 +27,9 @@ function load() {
 function seed() { return ensureAdmin(baseSeed()); }
 
 /** v2 state: everything the settings, contacts and access-control screens need. Idempotent, so it also upgrades v1 saves. */
-function ensureAdmin(s) {
+export function ensureAdmin(s) {
   const D = (k, v) => { if (s[k] === undefined) s[k] = v; };
-  if (!s.users.some((u) => u.id === "u_neha")) s.users.push({ id: "u_neha", name: "Neha Kapoor", role: "admin", region: "All regions", initials: "NK" });
+  if (!s.cloud && !s.users.some((u) => u.id === "u_neha")) s.users.push({ id: "u_neha", name: "Neha Kapoor", role: "admin", region: "All regions", initials: "NK" });
   const PROF = { u_priya: ["Field Sales Engineer", "+91 98450 20001"], u_aarav: ["Field Sales Engineer", "+91 98220 20002"], u_karthik: ["Field Sales Engineer", "+91 94440 20003"],
     u_rohan: ["Regional Sales Manager", "+91 98450 20004"], u_neha: ["Head of Sales Operations", "+91 98450 20005"] };
   for (const u of s.users) {
@@ -27,8 +37,8 @@ function ensureAdmin(s) {
     u.roleKey ??= u.role === "manager" ? "manager" : u.role === "admin" ? "owner" : "rep";
     u.title ??= title; u.phone ??= phone; u.email ??= u.name.toLowerCase().replace(/\s+/g, ".") + "@northstar.example";
     u.timezone ??= "Asia/Kolkata"; u.callLanguage ??= "English"; u.pronunciation ??= ""; u.status ??= "active";
-    u.managerId ??= u.role === "rep" ? "u_rohan" : u.id === "u_rohan" ? "u_neha" : null;
-    u.signature ??= `${u.name}\n${u.title}\nNorthstar Automation`;
+    if (!s.cloud) u.managerId ??= u.role === "rep" ? "u_rohan" : u.id === "u_rohan" ? "u_neha" : null;
+    u.signature ??= `${u.name}\n${u.title}\n${s.org?.name || "Northstar Automation"}`;
   }
   const touch = {};
   for (const d of s.deals) for (const k of d.stakeholders) if (k.lastTouch && (!touch[k.contactId] || k.lastTouch > touch[k.contactId])) touch[k.contactId] = k.lastTouch;
@@ -77,26 +87,32 @@ function ensureAdmin(s) {
   s.version = 2;
   return s;
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} }
+// Signed in, only what the server doesn't hold is kept in this browser; records are reloaded from the server.
+function save() { try { localStorage.setItem(R ? cloudKey : KEY, JSON.stringify(R ? R.localPart(S) : S)); } catch {} }
 export const state = () => S;
 export const subscribe = (fn) => (subs.add(fn), () => subs.delete(fn));
 const notify = () => { save(); subs.forEach((f) => f()); };
 export function resetDemo() { S = seed(); notify(); }
 
-export const uid = (p) => p + Math.random().toString(36).slice(2, 9);
+/** New ids: UUIDs when signed in (the server accepts ids chosen by the client), short ids in the demo. */
+export const uid = (p) => (R ? crypto.randomUUID() : p + Math.random().toString(36).slice(2, 9));
 export const nowIso = () => new Date().toISOString();
 export const today = () => dateOnly(0);
 
 // ---------- lookups ----------
 export const me = () => S.users.find((u) => u.id === S.me);
-export const user = (id) => S.users.find((u) => u.id === id);
+/** A user, or a placeholder for one this person can't list (the server only shares the people it allows). */
+export const user = (id) => S.users.find((u) => u.id === id) || (id ? { id, name: "Teammate", initials: "T", roleKey: "rep", role: "rep", status: "inactive", title: "" } : undefined);
 export const account = (id) => S.accounts.find((a) => a.id === id);
 export const contact = (id) => S.contacts.find((c) => c.id === id);
 export const deal = (id) => S.deals.find((d) => d.id === id);
 export const site = (accountId, siteId) => account(accountId)?.sites.find((s) => s.id === siteId);
 
 // ---------- access control (roles + org policy ceilings, same rule as permission_effect() in SQL) ----------
+/** The app's permission names that the database spells differently. */
+const SERVER_PERM = { "accounts.edit": "companies.edit" };
 export function can(perm, uid = S.me) {
+  if (R && uid === S.me && S.perms) return S.perms[SERVER_PERM[perm] || perm] || "deny"; // the server's answer for the signed-in person
   const u = user(uid); if (!u || u.status !== "active") return "deny";
   const r = S.roles.find((x) => x.key === u.roleKey);
   if (!r || !r.perms.includes(perm)) return "deny";
@@ -143,7 +159,19 @@ export const STAGES = [
     gate: (d) => [req(d.order?.po, "Purchase order received", "Record the PO number")] },
   { id: "lost", name: "Lost", prob: 0, kind: "lost", gate: () => [] },
 ];
-export const stage = (id) => STAGES.find((s) => s.id === id);
+export const stage = (id) => STAGES.find((s) => s.id === id) || { id, name: "Unknown stage", prob: 0, kind: "open", gate: () => [] };
+/** Gates as the database checks them (pipeline_stages.gate), so the app warns before the server refuses. */
+function serverGate(g = {}) {
+  return (d) => [
+    ...(g.required_fields || []).map((f) => f === "amount" ? req(dealValue(d) > 0, "Deal value entered", "Add the deal value")
+      : f === "close_date" ? req(d.closeDate, "Close date set", "Set the expected close date") : req((d.custom || {})[f], `${f} filled in`, `Fill in ${f}`)),
+    ...(g.required_contact_roles || []).map((r) => req(has(d, r), `${ROLE_LABEL[r] || r} identified`, `Add the ${(ROLE_LABEL[r] || r).toLowerCase()} to the buying committee`)),
+    ...(g.require_next_step ? [req((d.nextStep || "").trim(), "Next step written down", "Write the next step on the deal")] : []),
+    ...(g.require_approved_quote ? [req(d.quotes.some((q) => ["approved", "sent", "accepted"].includes(q.status)), "Quote sent to the customer", "Send a quote")] : []),
+  ];
+}
+/** Replace the demo stages with the org's pipeline. Each: {id, serverId, name, prob, kind, gate (json)}. */
+export function useStages(list) { STAGES.splice(0, STAGES.length, ...list.map((x) => ({ ...x, gate: serverGate(x.gate) }))); }
 export const gateOff = (stageId, label) => (S.settings.gatesOff?.[stageId] || []).includes(label);
 export const stageIndex = (id) => STAGES.findIndex((s) => s.id === id);
 export const openStages = () => STAGES.filter((s) => s.kind === "open");
@@ -201,7 +229,7 @@ export function log(entityId, event_type, event_category, summary, { source = "r
 }
 
 // ---------- actions ----------
-export function setMe(id) { S.me = id; notify(); }
+export function setMe(id) { if (R) return; S.me = id; notify(); }
 
 export function moveStage(dealId, to, { source = "rep", force = false } = {}) {
   const d = deal(dealId); if (!d || d.stage === to) return { ok: true };
@@ -211,35 +239,37 @@ export function moveStage(dealId, to, { source = "rep", force = false } = {}) {
     notify();
     return { ok: false, missing };
   }
-  const from = d.stage;
+  const from = d.stage, fromAt = d.stageEnteredAt;
   d.stage = to; d.stageEnteredAt = nowIso();
   log(d.id, "deal.stage_changed", "pipeline", `Stage: ${stage(from).name} → ${stage(to).name}`, { source, metadata: { from, to } });
   notify();
+  R?.moveStage(d, to, () => { d.stage = from; d.stageEnteredAt = fromAt; notify(); });
   return { ok: true };
 }
 
 export function createFixTasks(dealId, missing) {
-  for (const m of missing) S.tasks.unshift({ id: uid("t"), title: m.fix, dealId, ownerId: deal(dealId).ownerId, due: dateOnly(2), priority: "high", source: "automation", status: "open" });
+  for (const m of missing) { const t = { id: uid("t"), title: m.fix, dealId, ownerId: deal(dealId).ownerId, due: dateOnly(2), priority: "high", source: "automation", status: "open" }; S.tasks.unshift(t); R?.createTask(t); }
   log(dealId, "task.created", "work", `${missing.length} task${missing.length > 1 ? "s" : ""} created from stage gate`, { source: "automation" });
   notify();
 }
 
 export function addNote(dealId, text, source = "rep") {
   const d = deal(dealId);
-  d.memory.unshift({ text, source: source === "voice" ? "Voice note" : "Note by " + me().name });
+  const n = { id: uid("n"), text, source: source === "voice" ? "Voice note" : "Note by " + me().name };
+  d.memory.unshift(n); R?.addNote(dealId, n);
   log(dealId, "note.added", "engagement", text.length > 120 ? text.slice(0, 117) + "…" : text, { source });
   notify();
 }
 
 export function addTask({ title, dealId = null, due = today(), priority = "medium", source = "rep", ownerId = S.me, needsReview = false }) {
   const t = { id: uid("t"), title, dealId, ownerId, due, priority, source, status: "open", needsReview };
-  S.tasks.unshift(t);
+  S.tasks.unshift(t); R?.createTask(t);
   if (dealId) log(dealId, "task.created", "work", `Task: ${title}`, { source });
   notify(); return t;
 }
 export function toggleTask(id) {
   const t = S.tasks.find((x) => x.id === id); if (!t) return;
-  t.status = t.status === "done" ? "open" : "done"; t.needsReview = false;
+  t.status = t.status === "done" ? "open" : "done"; t.needsReview = false; R?.updateTask(t);
   if (t.dealId) log(t.dealId, t.status === "done" ? "task.completed" : "task.reopened", "work", `${t.status === "done" ? "Done" : "Reopened"}: ${t.title}`);
   notify();
 }
@@ -247,20 +277,21 @@ export function acceptTask(id) { const t = S.tasks.find((x) => x.id === id); if 
 
 export function checkIn(visitId) {
   const v = S.visits.find((x) => x.id === visitId); if (!v) return;
-  v.status = "checked_in"; v.checkInAt = nowIso();
+  v.status = "checked_in"; v.checkInAt = nowIso(); R?.updateVisit(v);
   log(v.dealId || v.accountId, "visit.checked_in", "field", `Checked in at ${site(v.accountId, v.siteId)?.name || account(v.accountId).name}`);
   notify();
 }
 export function checkOut(visitId, notes) {
   const v = S.visits.find((x) => x.id === visitId); if (!v) return;
-  v.status = "done"; v.checkOutAt = nowIso(); v.notes = notes || v.notes || "";
+  v.status = "done"; v.checkOutAt = nowIso(); v.notes = notes || v.notes || ""; R?.updateVisit(v);
   const mins = v.checkInAt ? Math.max(1, Math.round((Date.parse(v.checkOutAt) - Date.parse(v.checkInAt)) / 6e4)) : null;
   log(v.dealId || v.accountId, "visit.checked_out", "field", `Visit at ${site(v.accountId, v.siteId)?.name}${mins ? `, ${mins} min` : ""}`);
   notify();
 }
 export function planVisit({ accountId, dealId, start, purpose }) {
   const a = account(accountId);
-  S.visits.push({ id: uid("v"), accountId, siteId: a.sites[0].id, dealId, ownerId: S.me, start, purpose, status: "planned" });
+  const v = { id: uid("v"), accountId, siteId: a.sites[0]?.id || null, dealId, ownerId: S.me, start, purpose, status: "planned" };
+  S.visits.push(v); R?.createVisit(v);
   log(dealId || accountId, "visit.planned", "field", `Visit planned: ${purpose}`); notify();
 }
 
@@ -278,11 +309,11 @@ export function approve(id, edited) {
   const d = a.dealId ? deal(a.dealId) : null;
   if (a.type === "email") { log(a.dealId || p.contactId, "email.sent", "engagement", `Email sent to ${p.to}: "${p.subject}"`, { metadata: { subject: p.subject } }); const c = p.contactId ? contact(p.contactId) : S.contacts.find((x) => x.email === p.to); if (c) stampTouch(c, a.dealId); }
   if (a.type === "export") S.exports.unshift({ id: uid("x"), by: p.by, ids: p.ids, label: p.label, approvedAt: nowIso(), approvedBy: S.me });
-  if (a.type === "quote_discount" && d) { const q = d.quotes.find((x) => x.id === p.quoteId); if (q) { q.discount = p.discount; q.status = "sent"; q.sentAt = nowIso(); } log(d.id, "quote.sent", "commercial", `Quote v${q?.version} approved at ${p.discount}% and sent`); }
-  if (a.type === "field_update" && d) { d[p.field] = p.to; log(d.id, "deal.updated", "pipeline", `${p.field === "closeDate" ? "Close date" : p.field} → ${p.to}`, { metadata: p }); }
-  if (a.type === "stakeholder" && d) { if (!d.stakeholders.some((s) => s.contactId === p.contactId)) d.stakeholders.push({ contactId: p.contactId, role: p.role, influence: "high", sentiment: "unknown", met: false, lastTouch: null }); log(d.id, "stakeholder.added", "pipeline", `${contact(p.contactId)?.name} added as ${ROLE_LABEL[p.role]}`); }
+  if (a.type === "quote_discount" && d) { const q = d.quotes.find((x) => x.id === p.quoteId); if (q) { q.discount = p.discount; q.status = "sent"; q.sentAt = nowIso(); R?.updateQuote(q); } log(d.id, "quote.sent", "commercial", `Quote v${q?.version} approved at ${p.discount}% and sent`); }
+  if (a.type === "field_update" && d) { d[p.field] = p.to; R?.updateDeal(d); log(d.id, "deal.updated", "pipeline", `${p.field === "closeDate" ? "Close date" : p.field} → ${p.to}`, { metadata: p }); }
+  if (a.type === "stakeholder" && d) { if (!d.stakeholders.some((s) => s.contactId === p.contactId)) { const k = { contactId: p.contactId, role: p.role, influence: "high", sentiment: "unknown", met: false, lastTouch: null }; d.stakeholders.push(k); R?.setStakeholder(d, k); } log(d.id, "stakeholder.added", "pipeline", `${contact(p.contactId)?.name} added as ${ROLE_LABEL[p.role]}`); }
   if (a.type === "stage_change" && d) { const r = moveStage(d.id, p.to, { source: "agent" }); if (!r.ok) { a.blocked = r.missing.map((m) => m.label); notify(); return r; } }
-  if (a.type === "tasks") for (const t of p.tasks) S.tasks.unshift({ id: uid("t"), title: t.title, dealId: a.dealId, ownerId: S.me, due: t.due, priority: t.priority || "medium", source: "agent", status: "open" });
+  if (a.type === "tasks") for (const t of p.tasks) { const x = { id: uid("t"), title: t.title, dealId: a.dealId, ownerId: S.me, due: t.due, priority: t.priority || "medium", source: "agent", status: "open" }; S.tasks.unshift(x); R?.createTask(x); }
   if (a.type === "commitments" && d) for (const c of p.items) d.commitments.unshift({ id: uid("k"), text: c.text, due: c.due, done: false, by: c.by || "us" });
   a.status = "approved"; a.decidedAt = nowIso(); a.decidedBy = S.me;
   if (a.dealId) log(a.dealId, "approval.approved", "agent", `Approved: ${a.title}`);
@@ -295,7 +326,7 @@ export function reject(id, reason = "") {
   notify();
 }
 
-export function updateDeal(id, patch, summary) { Object.assign(deal(id), patch); log(id, "deal.updated", "pipeline", summary); notify(); }
+export function updateDeal(id, patch, summary) { Object.assign(deal(id), patch); log(id, "deal.updated", "pipeline", summary); notify(); R?.updateDeal(deal(id)); }
 export function toggleMilestone(dealId, mid) { const m = deal(dealId).plan.find((x) => x.id === mid); m.done = !m.done; log(dealId, "plan.milestone", "pipeline", `${m.done ? "Done" : "Reopened"}: ${m.title}`); notify(); }
 export function addMilestone(dealId, title, due, owner) { deal(dealId).plan.push({ id: uid("m"), title, due, owner, done: false }); log(dealId, "plan.milestone_added", "pipeline", `Plan: ${title} by ${due}`); notify(); }
 export function toggleCommitment(dealId, kid) { const k = deal(dealId).commitments.find((x) => x.id === kid); k.done = !k.done; log(dealId, "commitment.updated", "engagement", `${k.done ? "Kept" : "Reopened"}: ${k.text}`); notify(); }
@@ -305,27 +336,31 @@ export function setTrial(dealId, idx, status, result = "") { const t = deal(deal
 export function setStakeholder(dealId, contactId, patch) {
   const d = deal(dealId); let s = d.stakeholders.find((x) => x.contactId === contactId);
   if (!s) { s = { contactId, role: "influencer", influence: "medium", sentiment: "unknown", met: false, lastTouch: null }; d.stakeholders.push(s); }
-  Object.assign(s, patch);
+  Object.assign(s, patch); R?.setStakeholder(d, s);
   log(dealId, "stakeholder.updated", "pipeline", `${contact(contactId).name}: ${Object.entries(patch).map(([k, v]) => `${k} ${k === "role" ? ROLE_LABEL[v] : v}`).join(", ")}`);
   notify();
 }
 export function addContact(accountId, name, title) { return createContact({ accountId, name, title }); }
-export function setLine(dealId, idx, patch) { Object.assign(deal(dealId).lines[idx], patch); notify(); }
-export function addLine(dealId, sku) { const p = S.products.find((x) => x.sku === sku); deal(dealId).lines.push({ sku, name: p.name, qty: 1, price: p.price, discount: 0 }); notify(); }
-export function removeLine(dealId, idx) { deal(dealId).lines.splice(idx, 1); notify(); }
+// The server keeps the deal's value (deals.amount); line items stay in this browser.
+export function setLine(dealId, idx, patch) { Object.assign(deal(dealId).lines[idx], patch); notify(); R?.updateDeal(deal(dealId)); }
+export function addLine(dealId, sku) { const p = S.products.find((x) => x.sku === sku); deal(dealId).lines.push({ sku, name: p.name, qty: 1, price: p.price, discount: 0 }); notify(); R?.updateDeal(deal(dealId)); }
+/** A line with no catalog product: a name and a price, for orgs without a product list. */
+export function addValueLine(dealId, name, price) { deal(dealId).lines.push({ sku: "", name: name || "Deal value", qty: 1, price: +price || 0, discount: 0 }); notify(); R?.updateDeal(deal(dealId)); }
+export function removeLine(dealId, idx) { deal(dealId).lines.splice(idx, 1); notify(); R?.updateDeal(deal(dealId)); }
 
 /** Quote: within the rep's discount limit it is sent; above it, the deal guard stages a manager approval. */
 export function createQuote(dealId, discount, reason = "") {
   const d = deal(dealId);
   const q = { id: uid("q"), version: (d.quotes.at(-1)?.version || 0) + 1, discount, reason, status: "draft", sentAt: null, expiresAt: dateOnly(30) };
   d.quotes.push(q);
+  const sendQuote = () => R?.createQuote(d, q);
   if (discount > S.settings.repDiscountLimit && can("quotes.discount") !== "allow") {
-    q.status = "pending_approval";
+    q.status = "pending_approval"; sendQuote();
     log(d.id, "quote.created", "commercial", `Quote v${q.version} at ${discount}%: waiting for manager approval`);
     stage_approval({ type: "quote_discount", dealId, queue: "org", agent: "Deal guard", confidence: 1, title: `${discount}% discount on ${d.name} quote v${q.version}`,
       reason: `Above the ${S.settings.repDiscountLimit}% rep limit; needs manager approval${reason ? `. Rep's reason: ${reason}` : ""}`, payload: { quoteId: q.id, discount } });
   } else {
-    q.status = "sent"; q.sentAt = nowIso();
+    q.status = "sent"; q.sentAt = nowIso(); sendQuote();
     log(d.id, "quote.sent", "commercial", `Quote v${q.version} sent at ${discount}% discount`);
     notify();
   }
@@ -334,7 +369,7 @@ export function createQuote(dealId, discount, reason = "") {
 export function recordPO(dealId, po) { const d = deal(dealId); d.order = { po, status: "Order booked", at: nowIso() }; log(dealId, "order.received", "commercial", `PO ${po} received`); return moveStage(dealId, "won"); }
 export function setAiRead(dealId, read) { deal(dealId).aiRead = { ...read, at: nowIso() }; notify(); }
 export function replaceLastChat(m) { S.chat[S.chat.length - 1] = m; save(); }
-export function addDeal(d) { S.deals.push(d); log(d.id, "deal.created", "pipeline", `Deal created: ${d.name}`); notify(); }
+export function addDeal(d) { S.deals.push(d); log(d.id, "deal.created", "pipeline", `Deal created: ${d.name}`); notify(); R?.createDeal(d); }
 export function pushChat(m) { S.chat.push(m); if (S.chat.length > 40) S.chat.splice(0, S.chat.length - 40); save(); }
 export function clearChat() { S.chat = []; notify(); }
 export function setSetting(k, v) { S.settings[k] = v; notify(); }
@@ -371,12 +406,12 @@ export function createContact(f) {
     whatsapp: f.whatsapp || f.phone || "", linkedin: f.linkedin || "", preferred: f.preferred || "phone", seniority: f.seniority || "individual",
     ownerId: f.ownerId || a?.ownerId || S.me, dnc: false, consent: { email: f.email ? "granted" : "unknown", whatsapp: "unknown" }, lastContactedAt: null,
     createdAt: nowIso(), custom: f.custom || {}, archived: false };
-  S.contacts.push(c);
+  S.contacts.push(c); R?.createContact(c);
   log(f.accountId, "contact.created", "engagement", `Contact added: ${c.name}${c.title ? `, ${c.title}` : ""}`, { source: f.source || "rep" });
   notify(); return c;
 }
 export function updateContact(id, patch, summary) {
-  const c = contact(id); Object.assign(c, patch);
+  const c = contact(id); Object.assign(c, patch); R?.updateContact(c);
   log(id, "contact.updated", "engagement", summary || `Updated ${c.name}`);
   notify(); return c;
 }
@@ -407,16 +442,17 @@ export function createAccount(f) {
   const a = { id: uid("a_"), name: f.name.trim(), industry: f.industry || "", tier: f.tier || "C", ownerId: f.ownerId || S.me, classification: f.classification || "prospect",
     domain: f.domain || "", custom: f.custom || {}, assets: [],
     sites: [{ id: uid("s_"), name: f.siteName || "Main site", city: f.city || "", lat: +f.lat || 12.97, lng: +f.lng || 77.59 }] };
-  S.accounts.push(a);
+  S.accounts.push(a); R?.createAccount(a);
   if (a.industry && !S.sectors.includes(a.industry)) S.sectors.push(a.industry);
   log(a.id, "account.created", "pipeline", `Account created: ${a.name}`); notify(); return a;
 }
-export function updateAccount(id, patch, summary) { Object.assign(account(id), patch); log(id, "account.updated", "pipeline", summary || "Account updated"); notify(); }
-export function addSite(accountId, f) { const a = account(accountId); a.sites.push({ id: uid("s_"), name: f.name, city: f.city, lat: +f.lat || a.sites[0]?.lat || 12.97, lng: +f.lng || a.sites[0]?.lng || 77.59 }); log(accountId, "site.added", "field", `Site added: ${f.name}, ${f.city}`); notify(); }
-export function addAsset(accountId, f) { account(accountId).assets.push({ model: f.model, installed: f.installed, condition: f.condition, plan: f.plan, competitor: !!f.competitor }); log(accountId, "asset.added", "field", `Installed base: ${f.model}`); notify(); }
+export function updateAccount(id, patch, summary) { Object.assign(account(id), patch); R?.updateAccount(account(id)); log(id, "account.updated", "pipeline", summary || "Account updated"); notify(); }
+export function addSite(accountId, f) { const a = account(accountId); const x = { id: uid("s_"), name: f.name, city: f.city, lat: +f.lat || a.sites[0]?.lat || 12.97, lng: +f.lng || a.sites[0]?.lng || 77.59 }; a.sites.push(x); R?.addSite(a, x); log(accountId, "site.added", "field", `Site added: ${f.name}, ${f.city}`); notify(); }
+export function addAsset(accountId, f) { const x = { model: f.model, installed: f.installed, condition: f.condition, plan: f.plan, competitor: !!f.competitor }; account(accountId).assets.push(x); R?.addAsset(account(accountId), x); log(accountId, "asset.added", "field", `Installed base: ${f.model}`); notify(); }
 
 // ---------- automations (run once a day when the app opens) ----------
 export function runAutomations() {
+  if (R) return 0; // signed in: automations will run on the server, not once per browser
   const t = today(); if (S.autoRanOn === t) return 0;
   let n = 0; const A = S.automations;
   if (A.quiet_task?.on) for (const d of S.deals) {

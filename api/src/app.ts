@@ -210,7 +210,7 @@ export function createApp(deps: AppDeps) {
   org.get("/activities", (c) => inOrg(c, async (tx) => {
     await requirePermission(tx, "deals.view");
     const filters = pickFilters(c, ["deal_id", "company_id", "contact_id", "lead_id"]);
-    const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 200);
+    const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 500);
     const where = filters.map(([k], i) => `${k} = $${i + 1}`);
     const { rows } = await tx.query(`select * from crm.activities ${where.length ? "where " + where.join(" and ") : ""}
       order by created_at desc limit ${limit}`, filters.map(([, v]) => v));
@@ -231,6 +231,49 @@ export function createApp(deps: AppDeps) {
     });
   });
 
+  // A deal's buying committee: which contacts are involved and in what role. Stage gates read it.
+  org.get("/deal-contacts", (c) => inOrg(c, async (tx) => {
+    await requirePermission(tx, "deals.view");
+    const filters = pickFilters(c, ["deal_id", "contact_id"]);
+    const where = filters.map(([k], i) => `${k} = $${i + 1}`);
+    const { rows } = await tx.query(`select deal_id, contact_id, role_key, influence, stance, is_primary, last_engaged_at, notes
+      from crm.deal_contacts ${where.length ? "where " + where.join(" and ") : ""}`, filters.map(([, v]) => v));
+    return c.json({ deal_contacts: rows });
+  }));
+
+  const dealContact = z.strictObject({
+    role_key: z.string().trim().max(50).nullable(),
+    influence: z.enum(["low", "medium", "high"]).nullable(),
+    stance: z.enum(["supporter", "neutral", "skeptic", "blocker", "unknown"]),
+    is_primary: z.boolean(),
+    last_engaged_at: z.iso.datetime({ offset: true }).nullable(),
+    notes: z.string().trim().max(2000).nullable(),
+  }).partial();
+
+  org.put("/deals/:id/contacts/:contactId", async (c) => {
+    const dealId = parseId(c.req.param("id")), contactId = parseId(c.req.param("contactId"));
+    const body = parse(dealContact, await c.req.json().catch(() => null)) as Record<string, unknown>;
+    const keys = Object.keys(body).filter((k) => body[k] !== undefined);
+    return inOrg(c, async (tx) => {
+      await requirePermission(tx, "deals.edit");
+      const cols = ["deal_id", "contact_id", ...keys];
+      const { rows } = await tx.query(`insert into crm.deal_contacts (${cols.join(", ")})
+        values (${cols.map((_, i) => `$${i + 1}`).join(", ")})
+        on conflict (deal_id, contact_id) do update set ${keys.length ? keys.map((k) => `${k} = excluded.${k}`).join(", ") : "deal_id = excluded.deal_id"}
+        returning deal_id, contact_id, role_key, influence, stance, is_primary, last_engaged_at, notes`,
+        [dealId, contactId, ...keys.map((k) => body[k])]);
+      return c.json({ deal_contact: rows[0] });
+    });
+  });
+
+  org.delete("/deals/:id/contacts/:contactId", (c) => inOrg(c, async (tx) => {
+    await requirePermission(tx, "deals.edit");
+    const { rowCount } = await tx.query("delete from crm.deal_contacts where deal_id = $1 and contact_id = $2",
+      [parseId(c.req.param("id")), parseId(c.req.param("contactId"))]);
+    if (!rowCount) throw notFound();
+    return c.json({ ok: true });
+  }));
+
   for (const r of RESOURCES) mountResource(org, r);
 
   authed.route("/orgs/:orgId", org);
@@ -239,7 +282,9 @@ export function createApp(deps: AppDeps) {
 
   // -------------------------------------------------------------------------
   function mountResource(router: Hono<{ Variables: Vars }>, r: Resource) {
-    const createSchema = r.fields.partial().superRefine((v, ctx) => {
+    // A client may choose the id of a record it creates (a UUID), so it can work with the record
+    // before the server answers. Row-level security still decides which org the row lands in.
+    const createSchema = r.fields.extend({ id: uuid.optional() }).partial().superRefine((v, ctx) => {
       for (const f of r.required) {
         if ((v as Record<string, unknown>)[f] === undefined) ctx.addIssue({ code: "custom", path: [f], message: "Required" });
       }

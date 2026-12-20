@@ -117,10 +117,22 @@ export const RESOURCES: Resource[] = [
       task_title: text(300).min(1), due_date: date, status: z.enum(["open", "in_progress", "done", "cancelled"]),
       assigned_to: id.nullable(), reason: optText(1000), lead_id: id.nullable(), deal_id: id.nullable(),
       company_id: id.nullable(), contact_id: id.nullable(), visit_id: id.nullable(),
-      priority: z.enum(["low", "medium", "high"]),
+      priority: z.enum(["low", "medium", "high"]), origin: z.enum(["manual", "ai", "voice", "import", "system"]),
     }),
     required: ["task_title"], filters: ["assigned_to", "status", "deal_id", "company_id", "contact_id", "visit_id"],
     search: "task_title", order: "due_date nulls last", softDelete: false, defaultToMe: "assigned_to", needsTarget: true,
+  },
+  {
+    // Only the quote header for now: the stage gate into Negotiation needs a sent or approved quote.
+    path: "quotes", table: "quotes",
+    perms: { view: "deals.view", edit: "quotes.edit", remove: "quotes.edit" },
+    fields: z.strictObject({
+      deal_id: id, version: z.number().int().min(1).max(999),
+      status: z.enum(["draft", "pending_approval", "approved", "sent", "accepted", "rejected", "expired"]),
+      currency: z.string().length(3).toUpperCase(), valid_until: date, terms: optText(5000),
+    }),
+    required: ["deal_id", "currency"], filters: ["deal_id", "status"],
+    order: "created_at", softDelete: false, alwaysMe: "created_by",
   },
   {
     path: "notes", table: "lead_notes",

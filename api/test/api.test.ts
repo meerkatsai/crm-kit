@@ -215,6 +215,53 @@ describe("isolation between organizations", () => {
     assert.equal((await call(alice, "POST", `/orgs/${alpha}/tasks`, { task_title: "orphan" })).status, 400);
   });
 
+  test("a record can be created with an id the client chose, but never on top of another org's", async () => {
+    const mine = crypto.randomUUID();
+    const r = await call(alice, "POST", `/orgs/${alpha}/companies`, { id: mine, name: "Client-id Co" });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.company.id, mine);
+    // Bob reuses Alice's id in his own org: refused, and Alice's row is untouched.
+    const clash = await call(bob, "POST", `/orgs/${beta}/companies`, { id: ids.company, name: "Hijack" });
+    assert.equal(clash.status, 409);
+    assert.equal((await call(alice, "GET", `/orgs/${alpha}/companies/${ids.company}`)).json.company.name, "Kaveri Foods");
+    assert.equal((await call(alice, "POST", `/orgs/${alpha}/companies`, { id: "not-a-uuid", name: "x" })).status, 400);
+    // An id can't be changed afterwards.
+    assert.equal((await call(alice, "PATCH", `/orgs/${alpha}/companies/${mine}`, { id: crypto.randomUUID() })).status, 400);
+  });
+
+  test("the buying committee is saved per deal and feeds the stage gates", async () => {
+    const put = await call(alice, "PUT", `/orgs/${alpha}/deals/${ids.deal}/contacts/${ids.contact}`, { role_key: "champion", influence: "high", stance: "supporter" });
+    assert.equal(put.status, 200, JSON.stringify(put.json));
+    const again = await call(alice, "PUT", `/orgs/${alpha}/deals/${ids.deal}/contacts/${ids.contact}`, { role_key: "economic_buyer" });
+    assert.equal(again.json.deal_contact.role_key, "economic_buyer");
+    assert.equal(again.json.deal_contact.stance, "supporter");
+    const list = await call(alice, "GET", `/orgs/${alpha}/deal-contacts?deal_id=${ids.deal}`);
+    assert.equal(list.json.deal_contacts.length, 1);
+    // Proposal now only lacks the deal's value and close date, not the economic buyer.
+    const gate = await call(alice, "POST", `/orgs/${alpha}/deals/${ids.deal}/stage`, { stageId: ids.proposal });
+    assert.equal(gate.status, 422);
+    assert.ok(!JSON.stringify(gate.json.details).includes("economic_buyer"), JSON.stringify(gate.json.details));
+  });
+
+  test("another org can't see or join a deal's buying committee", async () => {
+    assert.deepEqual((await call(bob, "GET", `/orgs/${beta}/deal-contacts`)).json.deal_contacts, []);
+    assert.equal((await call(bob, "PUT", `/orgs/${alpha}/deals/${ids.deal}/contacts/${ids.contact}`, { role_key: "blocker" })).status, 403);
+    const bobContact = (await call(bob, "POST", `/orgs/${beta}/contacts`, { first_name: "Bob's", last_name: "Contact" })).json.contact.id;
+    assert.equal((await call(bob, "PUT", `/orgs/${beta}/deals/${ids.deal}/contacts/${bobContact}`, { role_key: "champion" })).status, 400);
+    assert.equal((await call(bob, "DELETE", `/orgs/${beta}/deals/${ids.deal}/contacts/${ids.contact}`)).status, 404);
+    assert.equal((await call(alice, "GET", `/orgs/${alpha}/deal-contacts?deal_id=${ids.deal}`)).json.deal_contacts.length, 1);
+  });
+
+  test("quotes belong to a deal in the same org", async () => {
+    const q = await call(alice, "POST", `/orgs/${alpha}/quotes`, { deal_id: ids.deal, version: 1, status: "sent", currency: "INR" });
+    assert.equal(q.status, 201, JSON.stringify(q.json));
+    assert.equal(q.json.quote.created_by, (await call(alice, "GET", `/orgs/${alpha}`)).json.me.id);
+    assert.equal((await call(alice, "POST", `/orgs/${alpha}/quotes`, { deal_id: ids.deal, version: 1, status: "draft", currency: "INR" })).status, 409);
+    assert.equal((await call(bob, "POST", `/orgs/${beta}/quotes`, { deal_id: ids.deal, version: 2, status: "sent", currency: "INR" })).status, 400);
+    assert.deepEqual((await call(bob, "GET", `/orgs/${beta}/quotes`)).json.quotes, []);
+    assert.equal((await call(bob, "PATCH", `/orgs/${beta}/quotes/${q.json.quote.id}`, { status: "accepted" })).status, 404);
+  });
+
   describe("invitations and roles inside an org", () => {
     let token: string;
 

@@ -15,6 +15,7 @@ import * as activity from "./views/activity.js";
 import * as live from "./views/live.js";
 import * as settings from "./views/settings.js";
 import * as contacts from "./views/contacts.js";
+import * as cloud from "./cloud.js";
 
 const MODS = [today, pipeline, deal, accounts, contacts, visits, tasks, approvals, ask, activity, live, settings];
 const merge = (k) => Object.assign({}, ...MODS.map((m) => m[k] || {}));
@@ -55,15 +56,26 @@ function navHtml(active) {
   const item = ([k, l, ic]) => `<a href="#${k}" class="nav-item relative ${active === k ? "nav-item-active" : ""}" ${active === k ? 'aria-current="page"' : ""} ${tip(l)}>${I(ic)}<span class="nav-label truncate">${l}</span>${c[k] ? `<span class="nav-count count ml-auto ${k === "approvals" ? "bg-brand-tint text-info-ink" : "bg-danger-tint text-danger-ink"}">${c[k]}</span>` : ""}</a>`;
   const toggle = `<button class="btn btn-quiet btn-sm btn-icon shrink-0" data-action="toggle-sidebar" aria-label="${collapsed ? "Expand sidebar" : "Collapse sidebar"}" aria-expanded="${!collapsed}" title="${collapsed ? "Expand sidebar" : "Collapse sidebar"} ([)">${I(collapsed ? "panelOpen" : "panelClose")}</button>`;
   return `<div class="flex items-center gap-2 px-1 pb-3 ${collapsed ? "flex-col" : ""}"><span class="grid size-7 shrink-0 place-items-center rounded-btn bg-ink text-label font-semibold text-white" title="Field CRM">F</span>
-      <div class="side-only min-w-0 flex-1"><p class="truncate text-body font-medium">Field CRM</p><p class="truncate text-caption text-fg-subtle">Northstar Automation · demo</p></div>${toggle}</div>
+      <div class="side-only min-w-0 flex-1"><p class="truncate text-body font-medium">Field CRM</p><p class="truncate text-caption text-fg-subtle">${esc(s.org.name)} · ${st.isCloud() ? "live" : "demo"}</p></div>${toggle}</div>
     <button class="input-group mb-2 h-8 w-full text-left text-fg-subtle ${collapsed ? "justify-center px-0" : ""}" data-action="open-voice" ${tip("Talk to Tayra (V)")}>${I("mic", "size-3.5 shrink-0")}<span class="side-only flex-1 text-ui">Talk to Tayra</span><span class="side-only kbd">V</span></button>
     <nav class="space-y-0.5" aria-label="Main">${NAV.filter(([k]) => !hidden().includes(k)).map(item).join("")}<p class="nav-section">Backend</p>${collapsed ? '<div class="mx-2 my-2 h-px bg-line"></div>' : ""}${NAV2.filter(([k]) => !hidden().includes(k)).map(item).join("")}</nav>
     ${collapsed
       ? `<button class="mt-auto grid place-items-center pt-3" data-action="toggle-sidebar" title="Viewing as ${esc(u.name)}. Expand to switch." aria-label="Viewing as ${esc(u.name)}. Expand to switch.">${avatar(u.name)}</button>`
-      : `<div class="mt-auto card-muted p-3">
+      : st.isCloud() ? accountCard(u) : `<div class="mt-auto card-muted p-3">
       <label class="label" for="as-user">Viewing as</label>
       <select id="as-user" class="select input-quiet h-8 text-ui" data-change="as-user">${s.users.filter((x) => x.status === "active").map((x) => `<option value="${x.id}" ${x.id === s.me ? "selected" : ""}>${esc(x.name)} · ${esc(st.role(x.roleKey)?.name || x.role)}</option>`).join("")}</select>
-      <p class="mt-2 flex items-center gap-1.5 text-caption text-fg-subtle" id="ai-state">${I("sparkles", "size-3")}Checking Claude…</p></div>`}`;
+      <p class="mt-2 flex items-center gap-1.5 text-caption text-fg-subtle" id="ai-state">${I("sparkles", "size-3")}Checking Claude…</p>
+      <button class="btn btn-secondary btn-sm mt-2 w-full" data-action="leave-demo">Sign in to use your own data</button></div>`}`;
+}
+
+/** Signed in: who you are, which org, switch org, sign out. */
+function accountCard(u) {
+  const { identity, orgs, current } = cloud.info();
+  return `<div class="mt-auto card-muted p-3">
+    <p class="truncate text-ui font-medium">${esc(u.name)}</p><p class="truncate text-caption text-fg-subtle">${esc(identity?.email || "")} · ${esc(st.role(u.roleKey)?.name || "")}</p>
+    ${orgs.length > 1 ? `<label class="label mt-2" for="org-pick">Organization</label><select id="org-pick" class="select input-quiet h-8 text-ui" data-change="switch-org">${orgs.map((o) => `<option value="${o.id}" ${o.id === current?.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>` : ""}
+    <p class="mt-2 flex items-center gap-1.5 text-caption text-fg-subtle" id="ai-state">${I("sparkles", "size-3")}Checking Claude…</p>
+    <div class="mt-2 flex gap-1.5"><button class="btn btn-secondary btn-sm flex-1" data-action="new-org">New org</button><button class="btn btn-quiet btn-sm flex-1" data-action="sign-out">Sign out</button></div></div>`;
 }
 
 let lastRoute = "";
@@ -139,6 +151,9 @@ Object.assign(ACTIONS, {
   "toggle-task": (el) => st.toggleTask(el.dataset.id),
   "open-deal": (el) => { location.hash = `deal-${el.dataset.id}`; },
   "toggle-sidebar": () => setCollapsed(!collapsed),
+  "sign-out": () => cloud.signOut(),
+  "new-org": () => cloud.orgScreen(),
+  "leave-demo": () => cloud.leaveDemo(),
   "play-briefing": async (el) => {
     const text = ai.briefingText();
     openModal(`${modalHead("Morning briefing")}<div class="modal-body"><p class="text-body-lg leading-relaxed"></p></div><div class="modal-foot"><button class="btn btn-secondary" data-action="close-overlay">Close</button></div>`, { close: () => { try { tts?.stop(); } catch {} } });
@@ -146,7 +161,7 @@ Object.assign(ACTIONS, {
     if (tts) tts.speak(text).catch((e) => { if (e?.code === "not_granted") tts = null; });
   },
 });
-Object.assign(CHANGES, { "as-user": (v) => { st.setMe(v); toast(`Viewing as ${st.me().name}`); } });
+Object.assign(CHANGES, { "as-user": (v) => { st.setMe(v); toast(`Viewing as ${st.me().name}`); }, "switch-org": (v) => cloud.switchOrg(v) });
 
 let tts = null;
 (async () => { try { if (window.claude?.use) tts = await window.claude.use("tts"); } catch { tts = null; } })();
@@ -180,9 +195,13 @@ document.addEventListener("dragend", (e) => { e.target.closest?.("[data-drag]")?
 document.addEventListener("dragover", (e) => { const col = e.target.closest?.("[data-drop]"); if (col && dragId) { e.preventDefault(); document.querySelectorAll("[data-drop]").forEach((x) => x.classList.toggle("ring-2", x === col)); col.classList.add("ring-brand"); } });
 document.addEventListener("drop", (e) => { const col = e.target.closest?.("[data-drop]"); if (col && dragId) { e.preventDefault(); const id = dragId; dragId = null; if (st.deal(id).stage !== col.dataset.drop) pipeline.tryMove(id, col.dataset.drop); } });
 
-window.addEventListener("hashchange", render);
-st.subscribe(render);
-visits.initDictation();
-const autoN = st.runAutomations();
-render();
-if (autoN) setTimeout(() => toast(`Automations created ${autoN} task${autoN === 1 ? "" : "s"} for today`), 600);
+// Start: the demo, or this person's organization from the server, or a sign-in screen.
+const mode = await cloud.boot();
+if (mode !== "auth") {
+  window.addEventListener("hashchange", render);
+  st.subscribe(render);
+  visits.initDictation();
+  const autoN = st.runAutomations();
+  render();
+  if (autoN) setTimeout(() => toast(`Automations created ${autoN} task${autoN === 1 ? "" : "s"} for today`), 600);
+}

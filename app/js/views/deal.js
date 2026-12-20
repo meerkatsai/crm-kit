@@ -62,6 +62,7 @@ function overview(d) {
         <div class="field"><span class="field-label">Health</span><span class="field-value">${statusChip(h.tone, `${h.score} · ${h.label}`)}</span></div>
         <div class="field"><span class="field-label">Stage</span><span class="field-value">${esc(st.stage(d.stage).name)} <span class="text-fg-subtle">· ${Math.floor((Date.now() - Date.parse(d.stageEnteredAt)) / 864e5)}d</span></span></div>
         <div class="field"><span class="field-label">Close date</span><span class="field-value"><input type="date" class="input input-quiet h-8" value="${d.closeDate}" data-change="close-date" data-id="${d.id}" aria-label="Close date"></span></div>
+        <div class="field"><span class="field-label">Next step</span><span class="field-value"><input class="input input-quiet h-8" value="${esc(d.nextStep || "")}" placeholder="What happens next?" data-change="next-step" data-id="${d.id}" aria-label="Next step"></span></div>
         <div class="field"><span class="field-label">Site</span><span class="field-value">${esc(st.site(d.accountId, d.siteId)?.name || "")}, ${esc(st.site(d.accountId, d.siteId)?.city || "")}</span></div>
         <div class="field"><span class="field-label">Competitor</span><span class="field-value">${esc(d.competitor || "None known")}</span></div>
         <div class="field"><span class="field-label">Owner</span><span class="field-value flex items-center gap-2">${avatar(st.user(d.ownerId).name)}${esc(st.user(d.ownerId).name)}</span></div>
@@ -117,10 +118,11 @@ function quote(d) {
   <div class="table-wrap"><table class="table"><thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Line total</th><th></th></tr></thead><tbody>
   ${d.lines.map((l, i) => `<tr><td><p class="font-medium text-fg">${esc(l.name)}</p><p class="font-mono text-caption text-fg-subtle">${esc(l.sku)}</p></td>
     <td class="num"><input type="number" min="1" class="input input-quiet h-8 w-20 text-right" value="${l.qty}" data-change="line-qty" data-id="${d.id}" data-i="${i}" aria-label="Quantity"></td>
-    <td class="num">${inr(l.price)}</td><td class="num font-medium text-fg">${inr(l.qty * l.price)}</td>
+    <td class="num">${l.sku ? inr(l.price) : `<input type="number" min="0" class="input input-quiet h-8 w-32 text-right" value="${l.price}" data-change="line-price" data-id="${d.id}" data-i="${i}" aria-label="Unit price">`}</td><td class="num font-medium text-fg">${inr(l.qty * l.price)}</td>
     <td class="w-10"><button class="btn btn-quiet btn-sm btn-icon" data-action="rm-line" data-id="${d.id}" data-i="${i}" aria-label="Remove">${I("x")}</button></td></tr>`).join("")}
   <tr><td colspan="3" class="text-right font-medium">List total</td><td class="num font-semibold text-fg">${inr(list)}</td><td></td></tr></tbody></table></div>
-  <form class="mt-3 flex gap-2" data-submit="add-line" data-id="${d.id}"><select name="sku" class="select max-w-xs" aria-label="Product">${s.products.map((p) => `<option value="${p.sku}">${esc(p.name)} · ${inrShort(p.price)}</option>`).join("")}</select><button class="btn btn-secondary">${I("plus")}Add product</button></form>
+  ${s.products.length ? `<form class="mt-3 flex gap-2" data-submit="add-line" data-id="${d.id}"><select name="sku" class="select max-w-xs" aria-label="Product">${s.products.map((p) => `<option value="${p.sku}">${esc(p.name)} · ${inrShort(p.price)}</option>`).join("")}</select><button class="btn btn-secondary">${I("plus")}Add product</button></form>`
+    : `<form class="mt-3 flex gap-2" data-submit="add-value-line" data-id="${d.id}"><input name="name" class="input max-w-xs" placeholder="What is it? e.g. Palletizing cell" aria-label="Item"><input name="price" type="number" min="0" class="input w-36" placeholder="Price" aria-label="Price" required><button class="btn btn-secondary">${I("plus")}Add item</button></form>`}
   </div><div class="space-y-4">
   <form class="card" data-submit="make-quote" data-id="${d.id}"><p class="card-title">New quote</p>
     <label class="label mt-3" for="qd">Discount %</label><input id="qd" name="discount" type="number" min="0" max="40" value="5" class="input">
@@ -222,6 +224,8 @@ export const changes = {
   "sh-influence": (v, el) => st.setStakeholder(el.dataset.id, el.dataset.c, { influence: v }),
   "sh-sentiment": (v, el) => st.setStakeholder(el.dataset.id, el.dataset.c, { sentiment: v }),
   "line-qty": (v, el) => st.setLine(el.dataset.id, +el.dataset.i, { qty: Math.max(1, +v || 1) }),
+  "line-price": (v, el) => st.setLine(el.dataset.id, +el.dataset.i, { price: Math.max(0, +v || 0) }),
+  "next-step": (v, el) => st.updateDeal(el.dataset.id, { nextStep: v.trim() }, `Next step → ${v.trim() || "none"}`),
 };
 export const submits = {
   "add-note": (f, el) => { if (!f.text.trim()) return; st.addNote(el.dataset.id, f.text.trim()); toast("Note saved"); },
@@ -232,6 +236,7 @@ export const submits = {
   },
   "add-ms": (f, el) => st.addMilestone(el.dataset.id, f.title, f.due, f.owner),
   "add-line": (f, el) => st.addLine(el.dataset.id, f.sku),
+  "add-value-line": (f, el) => st.addValueLine(el.dataset.id, f.name.trim(), f.price),
   "make-quote": (f, el) => { const disc = Math.max(0, +f.discount || 0); if (disc > 0 && st.state().org.priceReasonRequired && !(f.reason || "").trim()) return toast("Say why you're discounting", "danger"); const q = st.createQuote(el.dataset.id, disc, (f.reason || "").trim()); toast(q.status === "sent" ? `Quote v${q.version} sent` : "Sent to your manager for approval", q.status === "sent" ? "success" : "pending"); },
   "record-po": (f, el) => { const r = st.recordPO(el.dataset.id, f.po); toast(r.ok ? "Deal won" : "PO recorded; stage gate blocked the move", r.ok ? "success" : "pending"); },
   "trial-result": (f, el) => { st.setTrial(el.dataset.id, +el.dataset.i, el.dataset.s, f.result); closeOverlay(); },

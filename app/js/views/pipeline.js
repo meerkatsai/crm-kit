@@ -93,14 +93,17 @@ export function newDealModal() {
   openModal(`${modalHead("New deal")}<form class="modal-body grid gap-4 sm:grid-cols-2" data-submit="create-deal">
     <div class="sm:col-span-2"><label class="label" for="nd-acc">Account</label><select id="nd-acc" name="accountId" class="select">${s.accounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}</select></div>
     <div class="sm:col-span-2"><label class="label" for="nd-name">What are they buying?</label><input id="nd-name" name="name" class="input" required placeholder="e.g. Line 3 conveyor upgrade"></div>
-    <div><label class="label" for="nd-sku">First product</label><select id="nd-sku" name="sku" class="select">${s.products.map((p) => `<option value="${p.sku}">${esc(p.name)}</option>`).join("")}</select></div>
+    ${s.products.length ? `<div><label class="label" for="nd-sku">First product</label><select id="nd-sku" name="sku" class="select">${s.products.map((p) => `<option value="${p.sku}">${esc(p.name)}</option>`).join("")}</select></div>`
+      : `<div><label class="label" for="nd-val">Expected value</label><input id="nd-val" name="value" type="number" min="0" class="input" placeholder="0"></div>`}
     <div><label class="label" for="nd-close">Expected close</label><input id="nd-close" name="close" type="date" class="input" required value="${new Date(Date.now() + 60 * 864e5).toLocaleDateString("en-CA")}"></div>
     <div class="modal-foot -mx-5 -mb-4 sm:col-span-2"><button type="button" class="btn btn-secondary" data-action="close-overlay">Cancel</button><button class="btn btn-primary">Create deal</button></div></form>`);
 }
 export function createDeal(f) {
   const s = st.state(); const a = st.account(f.accountId); const p = s.products.find((x) => x.sku === f.sku);
-  const d = { id: st.uid("d_"), name: `${a.name}: ${f.name}`, accountId: a.id, siteId: a.sites[0].id, ownerId: s.me, stage: "discovery", stageEnteredAt: st.nowIso(), closeDate: f.close,
-    competitor: null, lines: [{ sku: p.sku, name: p.name, qty: 1, price: p.price, discount: 0 }], stakeholders: [], specs: [], trials: [], plan: [], quotes: [], commitments: [], memory: [], order: null, aiRead: null };
+  if (!a) return toast("Add an account first (Accounts → New account)", "danger");
+  const lines = p ? [{ sku: p.sku, name: p.name, qty: 1, price: p.price, discount: 0 }] : +f.value > 0 ? [{ sku: "", name: "Deal value", qty: 1, price: +f.value, discount: 0 }] : [];
+  const d = { id: st.uid("d_"), name: `${a.name}: ${f.name}`, accountId: a.id, siteId: a.sites[0]?.id || null, ownerId: s.me, stage: "discovery", stageEnteredAt: st.nowIso(), closeDate: f.close,
+    competitor: null, nextStep: "", lines, stakeholders: [], specs: [], trials: [], plan: [], quotes: [], commitments: [], memory: [], order: null, aiRead: null };
   st.addDeal(d);
   closeOverlay(); location.hash = `deal-${d.id}`;
 }
@@ -112,5 +115,6 @@ export const actions = {
   "force-move": (el) => { st.moveStage(el.dataset.id, el.dataset.stage, { force: true, source: "rep" }); closeOverlay(); toast("Moved with manager override"); },
   "fix-tasks": (el) => { const d = st.deal(el.dataset.id); st.createFixTasks(d.id, st.gateCheck(d, el.dataset.stage)); closeOverlay(); toast("Tasks created"); },
 };
+export const submits = { "create-deal": (f) => createDeal(f) };
 export const inputs = { "pipe-q": (v) => { q = v; } };
 export const changes = { "pipe-owner": (v) => { owner = v; } };

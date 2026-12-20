@@ -50,6 +50,7 @@ The app's `js/meerkats.js` lists the exact tools the page calls. `js/store.js` i
 
 ## Assumptions
 - Demo data is fictional: Northstar Automation selling to Indian plants, in INR. Edits persist in the viewer's browser (localStorage); Settings has a reset.
+- Signed in, the app loads the organization from the API (`js/cloud.js`, `js/api.js`) and sends each change back to it in order. When the server refuses a change, the app shows why and reloads what the server has. What the server stores and what stays in the browser is listed in the main README.
 - GPS check-in is simulated with a timestamp, because the artifact sandbox has no location access.
 - Live writes (stage moves, approvals) change your real Meerkats workspace and always ask for confirmation first.
 

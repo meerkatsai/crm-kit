@@ -35,9 +35,12 @@ anything with BYPASSRLS, or a member of `neon_superuser`.
 | `GET /orgs/:orgId/members` | Needs `teammates.view`. |
 | `POST /orgs/:orgId/invitations` | Needs `admin.team`. Returns the token once; only its hash is stored. |
 | `GET /orgs/:orgId/pipelines` | Pipelines with their stages. |
-| `GET /orgs/:orgId/activities?deal_id=…` | The timeline. |
+| `GET /orgs/:orgId/activities?deal_id=…&limit=…` | The timeline, newest first. At most 500. |
+| `GET /orgs/:orgId/deal-contacts?deal_id=…&contact_id=…` | The buying committee rows: role, influence, stance. |
+| `PUT /orgs/:orgId/deals/:id/contacts/:contactId` | Adds a contact to a deal's buying committee or changes their role, influence or stance. The contact must be in the same org. Committee roles feed the stage gates. |
+| `DELETE /orgs/:orgId/deals/:id/contacts/:contactId` | Takes them off the committee. |
 | `POST /orgs/:orgId/deals/:id/stage` `{ stageId }` | Runs the stage gate. A 422 lists what is missing. |
-| `GET, POST /orgs/:orgId/{companies,sites,assets,contacts,deals,visits,tasks,notes}` | List (filters, `q=`, `limit`, `offset`, `include_archived=true`) and create. |
+| `GET, POST /orgs/:orgId/{companies,sites,assets,contacts,deals,visits,tasks,notes,quotes}` | List (filters, `q=`, `limit`, `offset`, `include_archived=true`) and create. A create may carry its own `id` (a UUID), so the web app can show a record before the server answers; an id already used anywhere is refused with 409. |
 | `GET, PATCH, DELETE /orgs/:orgId/{…}/:id` | Read, change, archive (or delete where there is no archive). |
 
 Every route checks the role permission it needs (`crm.permission_effect`). Deals, contacts
@@ -78,5 +81,5 @@ Use a throwaway branch only.
 CRM_TEST_DATABASE_URL=<owner, direct> CRM_TEST_API_DATABASE_URL=<login role> CRM_TEST_ALLOW_RESET=1 npm test
 ```
 
-Sign-in tokens are signed locally with a test key and checked by the same code that checks
+23 tests. Sign-in tokens are signed locally with a test key and checked by the same code that checks
 real Neon Auth tokens. `DEBUG_CALLS=1` prints every failed call.
