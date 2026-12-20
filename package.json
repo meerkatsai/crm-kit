@@ -1,0 +1,15 @@
+{
+  "name": "crm-kit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Field CRM for field sales and complex B2B sales, with its Tailwind design kit and CRM data primitives. Built on the Meerkats backend.",
+  "scripts": {
+    "dev": "npm run build:css && npx --yes http-server app -p 8000 -c-1",
+    "build:css": "tailwindcss -i build/app.src.css -o app/css/app.css --minify",
+    "watch:css": "tailwindcss -i build/app.src.css -o app/css/app.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

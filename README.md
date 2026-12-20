@@ -23,14 +23,11 @@ Switch **Viewing as** at the bottom of the sidebar to see the app as a rep (Priy
 ## Run locally
 
 ```bash
-cd app && python3 -m http.server 8000   # open http://localhost:8000
+npm install
+npm run dev          # builds the CSS, serves app/ at http://localhost:8000
 ```
 
-Rebuild the CSS after changing classes:
-
-```bash
-npx @tailwindcss/cli -i build/app.src.css -o app/css/app.css
-```
+No bundler is needed: the app is plain ES modules. After changing Tailwind classes in `app/` or `kit/`, run `npm run build:css` (or `npm run watch:css` while you work). The compiled `app/css/app.css` is committed so GitHub Pages can serve the app as-is.
 
 ## Outside Claude
 
