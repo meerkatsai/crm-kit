@@ -24,7 +24,7 @@ In the demo, switch **Viewing as** at the bottom of the sidebar to see the app a
 
 ## Signed in
 
-The first screen asks you to sign in (the same account as the meeting app), create an account, or explore the demo. A new account sets up its own organization; people join others by invitation.
+The first screen asks you to sign in, create an account, or explore the demo. Accounts are Neon Auth accounts on the database branch the API uses. A new account confirms its email with a 6-digit code, then sets up its own organization; people join others by invitation.
 
 Signed in, accounts, sites, installed base, contacts, deals, the buying committee, notes, tasks, visits and quotes are saved to the server, and the pipeline and its stage gates are the org's own. The server checks every gate: if it refuses a move, the deal goes back and the app says what is missing. Specs, trials, mutual plans, line items, approvals, Ask history and most settings are not in the API yet, so they stay in the browser that made them. The browser keeps only those, never the org's records.
 

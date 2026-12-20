@@ -27,10 +27,12 @@ anything with BYPASSRLS, or a member of `neon_superuser`.
 
 | | |
 |---|---|
-| `POST /auth/sign-up`, `/auth/sign-in`, `/auth/sign-out` | Through Neon Auth. Returns `{ session }` to use as the bearer credential. |
+| `POST /auth/sign-up`, `/auth/sign-in`, `/auth/sign-out` | Through Neon Auth. Returns `{ session }` to use as the bearer credential. When the branch requires a verified email, sign-up answers 202 `{ verify: true }` and Neon Auth emails a code; signing in before verifying answers 403 with `details.verify`, and a new code is sent. |
+| `POST /auth/verify-email` `{ email, code }` | Checks the emailed code. Returns `{ session }`, or `{ verified: true }` if the branch doesn't sign people in after verifying. |
+| `POST /auth/resend-code` `{ email }` | Emails a new code. Answers the same whether or not the account exists. |
 | `GET /me` | The identity and the orgs it belongs to, with its role in each. |
 | `POST /orgs` | Self-serve: creates an org with default roles, pipeline and settings; the caller becomes its owner. At most `MAX_OWNED_ORGS` per person. |
-| `POST /invitations/accept` `{ token }` | Joins the org that sent the invitation. Works only for the invited email, and only once. |
+| `POST /invitations/accept` `{ token }` | Joins the org that sent the invitation. Works only for the invited email, once that email is verified, and only once. |
 | `GET /orgs/:orgId` | The org, the caller's user, role and effective permissions. |
 | `GET /orgs/:orgId/members` | Needs `teammates.view`. |
 | `POST /orgs/:orgId/invitations` | Needs `admin.team`. Returns the token once; only its hash is stored. |
@@ -62,6 +64,12 @@ DATABASE_URL=… NEON_AUTH_BASE_URL=… NEON_AUTH_ORIGIN=… npm run dev
 | `CORS_ORIGINS` | Comma-separated origins of the web app. |
 | `MAX_OWNED_ORGS` | Default 5. |
 
+### Email verification
+
+Turn it on per branch in Neon Auth's email and password settings: require verification, send a code at sign-up and at sign-in, and sign people in after verifying. The API and the web app handle the code step. Neon's shared sender is for development; for real users set your own SMTP sender in the same settings.
+
+Unverified people can't accept invitations, because invitations are matched by email. `neon-auth.ts` is a copy of the meeting app's: its sign-up now returns `null` when a code was sent, and it gained `verifyEmail` and `sendVerificationCode`. Bring those changes to the meeting app's copy before turning verification on for a branch it uses.
+
 ### Database login role
 
 ```bash
@@ -81,5 +89,5 @@ Use a throwaway branch only.
 CRM_TEST_DATABASE_URL=<owner, direct> CRM_TEST_API_DATABASE_URL=<login role> CRM_TEST_ALLOW_RESET=1 npm test
 ```
 
-23 tests. Sign-in tokens are signed locally with a test key and checked by the same code that checks
+33 tests: 23 against the database, and 10 for sign-in (`test/auth.test.ts`, no database needed). Sign-in tokens are signed locally with a test key and checked by the same code that checks
 real Neon Auth tokens. `DEBUG_CALLS=1` prints every failed call.

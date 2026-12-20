@@ -45,13 +45,28 @@ export function createApp(deps: AppDeps) {
   const signUp = z.object({ email, password: z.string().min(8).max(128), name: z.string().trim().min(1).max(120) });
   const signIn = z.object({ email, password: z.string().min(1).max(128) });
 
+  const verify = z.object({ email, code: z.string().trim().regex(/^\d{4,10}$/, "Enter the code from the email.") });
+
   app.post("/auth/sign-up", async (c) => {
     const body = parse(signUp, await c.req.json().catch(() => null));
-    return c.json(await startSession(() => needNeonAuth().signUp(body, clientIp(c))), 201);
+    const result = await authCall(() => needNeonAuth().signUp(body, clientIp(c)));
+    // Verification required: a code is on its way, and there is no session until it is entered.
+    return result ? c.json({ session: result.sessionKey }, 201) : c.json({ verify: true, email: body.email }, 202);
   });
   app.post("/auth/sign-in", async (c) => {
     const body = parse(signIn, await c.req.json().catch(() => null));
-    return c.json(await startSession(() => needNeonAuth().signIn(body, clientIp(c))));
+    return c.json({ session: (await authCall(() => needNeonAuth().signIn(body, clientIp(c)))).sessionKey });
+  });
+  app.post("/auth/verify-email", async (c) => {
+    const body = parse(verify, await c.req.json().catch(() => null));
+    const result = await authCall(() => needNeonAuth().verifyEmail({ email: body.email, otp: body.code }, clientIp(c)));
+    return c.json(result ? { session: result.sessionKey } : { verified: true });
+  });
+  app.post("/auth/resend-code", async (c) => {
+    const body = parse(z.object({ email }), await c.req.json().catch(() => null));
+    await authCall(() => needNeonAuth().sendVerificationCode(body.email, clientIp(c)));
+    // The same answer whether or not there is an account, so this can't be used to find out.
+    return c.json({ ok: true });
   });
   app.post("/auth/sign-out", async (c) => {
     const credential = bearerToken(c.req.raw);
@@ -62,12 +77,18 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true });
   });
 
-  async function startSession(start: () => Promise<{ sessionKey: string }>) {
+  async function authCall<T>(call: () => Promise<T>): Promise<T> {
     try {
-      const { sessionKey } = await start();
-      return { session: sessionKey };
+      return await call();
     } catch (err) {
       if (err instanceof NeonAuthError) {
+        if (err.code === "EMAIL_NOT_VERIFIED") {
+          throw new HttpError(403, "Verify your email to sign in. We've emailed you a code.", { verify: true });
+        }
+        if (/OTP|CODE/.test(err.code) && err.code !== "TOO_MANY_ATTEMPTS") {
+          throw new HttpError(400, /EXPIRED/.test(err.code) ? "That code has expired. Send a new one." : "That code isn't right. Check the email and try again.");
+        }
+        if (err.code === "TOO_MANY_ATTEMPTS") throw new HttpError(429, "Too many tries. Send a new code.");
         const status = err.status === 422 || err.code.startsWith("USER_ALREADY") ? 409
           : err.status === 401 || err.code.startsWith("INVALID") ? 401 : err.status === 429 ? 429 : 400;
         throw new HttpError(status, status === 409 ? "There's already an account with this email. Sign in instead."
@@ -130,6 +151,8 @@ export function createApp(deps: AppDeps) {
   authed.post("/invitations/accept", async (c) => {
     const { token } = parse(z.object({ token: z.string().min(20).max(200) }), await c.req.json().catch(() => null));
     const identity = c.get("identity");
+    // An invitation is matched by email, so the email must be proven to be theirs.
+    if (!identity.emailVerified) throw new HttpError(403, "Verify your email before accepting an invitation.", { verify: true });
     const orgId = await deps.db.beforeOrg(async (tx) => (await tx.query<{ id: string }>(
       "select crm.accept_invitation($1, $2, $3, $4) as id",
       [hashToken(token), identity.authId, identity.email, identity.name ?? ""])).rows[0]!.id)

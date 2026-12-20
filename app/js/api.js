@@ -50,10 +50,19 @@ export async function signIn(email, password) {
   const { session: s } = await call("POST", "/auth/sign-in", { email, password });
   set(K.session, s); setMode("cloud");
 }
+/** "signed-in", or "verify" when the server has emailed a code to confirm the address first. */
 export async function signUp(name, email, password) {
-  const { session: s } = await call("POST", "/auth/sign-up", { name, email, password });
-  set(K.session, s); setMode("cloud");
+  const r = await call("POST", "/auth/sign-up", { name, email, password });
+  if (r.verify) return "verify";
+  set(K.session, r.session); setMode("cloud"); return "signed-in";
 }
+/** "signed-in", or "verified" when the server wants them to sign in again afterwards. */
+export async function verifyEmail(email, code) {
+  const r = await call("POST", "/auth/verify-email", { email, code });
+  if (!r.session) return "verified";
+  set(K.session, r.session); setMode("cloud"); return "signed-in";
+}
+export const resendCode = (email) => call("POST", "/auth/resend-code", { email });
 export async function signOut() {
   try { await call("POST", "/auth/sign-out"); } catch {}
   set(K.session, null); set(K.org, null); setMode(null);

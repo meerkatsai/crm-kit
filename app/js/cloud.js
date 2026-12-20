@@ -56,29 +56,67 @@ function fullPage(inner, card = true) {
 const busy = (form, on) => form.querySelectorAll("button, input").forEach((x) => (x.disabled = on));
 const errorLine = (form, msg) => { form.querySelector(".form-error").textContent = msg || ""; };
 
-function authScreen(tab = "in") {
+function authScreen(tab = "in", note = "", email = "") {
   const up = tab === "up";
-  fullPage(`<div class="mb-4 flex gap-1"><button class="btn ${up ? "btn-quiet" : "btn-secondary"} btn-sm" id="tab-in">Sign in</button><button class="btn ${up ? "btn-secondary" : "btn-quiet"} btn-sm" id="tab-up">Create account</button></div>
+  fullPage(`${note ? `<p class="mb-4 text-ui text-success-ink" role="status">${esc(note)}</p>` : ""}<div class="mb-4 flex gap-1"><button class="btn ${up ? "btn-quiet" : "btn-secondary"} btn-sm" id="tab-in">Sign in</button><button class="btn ${up ? "btn-secondary" : "btn-quiet"} btn-sm" id="tab-up">Create account</button></div>
     <form id="auth-form" class="space-y-3" novalidate>
       ${up ? `<div><label class="label" for="au-name">Your name</label><input id="au-name" name="name" class="input" required autocomplete="name"></div>` : ""}
-      <div><label class="label" for="au-email">Work email</label><input id="au-email" name="email" type="email" class="input" required autocomplete="email"></div>
+      <div><label class="label" for="au-email">Work email</label><input id="au-email" name="email" type="email" class="input" required autocomplete="email" value="${esc(email)}"></div>
       <div><label class="label" for="au-pw">Password</label><input id="au-pw" name="password" type="password" class="input" required minlength="${up ? 8 : 1}" autocomplete="${up ? "new-password" : "current-password"}">${up ? '<p class="help">At least 8 characters.</p>' : ""}</div>
       <p class="form-error text-label text-danger-ink" role="alert"></p>
       <button class="btn btn-primary w-full">${up ? "Create account" : "Sign in"}</button>
     </form>
-    <p class="t-help mt-4 text-center">Uses the same account as the meeting app. <button class="underline" id="use-demo">Or explore the demo</button></p>`);
+    <p class="t-help mt-4 text-center"><button class="underline" id="use-demo">Or explore the demo</button></p>`);
   document.getElementById("tab-in").onclick = () => authScreen("in");
   document.getElementById("tab-up").onclick = () => authScreen("up");
   document.getElementById("use-demo").onclick = useDemo;
   const form = document.getElementById("auth-form");
-  form.querySelector("input").focus();
+  (email && !up ? form.querySelector("[name=password]") : form.querySelector("input")).focus();
   form.onsubmit = async (e) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(form).entries());
     if (!f.email || !f.password || (up && !f.name)) return errorLine(form, "Fill in every field.");
     busy(form, true); errorLine(form, "");
-    try { up ? await api.signUp(f.name.trim(), f.email.trim(), f.password) : await api.signIn(f.email.trim(), f.password); location.reload(); }
-    catch (err) { busy(form, false); errorLine(form, err.message); }
+    const addr = f.email.trim();
+    try {
+      if (up ? (await api.signUp(f.name.trim(), addr, f.password)) === "verify" : (await api.signIn(addr, f.password), false)) return codeScreen(addr);
+      location.reload();
+    } catch (err) {
+      if (err.details?.verify) return codeScreen(addr, err.message); // signed up earlier, never verified: a new code was sent
+      busy(form, false); errorLine(form, err.message);
+    }
+  };
+}
+
+/** Confirm the email with the code Neon Auth sent. Codes last 5 minutes. */
+function codeScreen(email, note = "") {
+  fullPage(`<p class="text-subheading">Check your email</p>
+    <p class="t-help mt-1">${note ? esc(note) + " " : ""}Enter the code we sent to <span class="font-medium text-fg">${esc(email)}</span>. It works for 5 minutes.</p>
+    <form id="code-form" class="mt-4 space-y-3" novalidate>
+      <div><label class="label" for="cd-code">Code</label><input id="cd-code" name="code" class="input text-center tracking-widest" required inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]*"></div>
+      <p class="form-error text-label text-danger-ink" role="alert"></p>
+      <button class="btn btn-primary w-full">Verify email</button>
+    </form>
+    <div class="mt-4 flex justify-between"><button class="t-help underline" id="cd-back">Use a different email</button><button class="t-help underline" id="cd-resend">Send a new code</button></div>`);
+  const form = document.getElementById("code-form");
+  form.querySelector("input").focus();
+  document.getElementById("cd-back").onclick = () => authScreen("up");
+  const resend = document.getElementById("cd-resend");
+  resend.onclick = async () => {
+    resend.disabled = true;
+    try { await api.resendCode(email); errorLine(form, ""); resend.textContent = "Sent. Check your email"; }
+    catch (err) { errorLine(form, err.message); resend.disabled = false; }
+    setTimeout(() => { resend.disabled = false; resend.textContent = "Send a new code"; }, 30000);
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const code = new FormData(form).get("code").replace(/\s/g, "");
+    if (!/^\d{4,10}$/.test(code)) return errorLine(form, "Enter the code from the email.");
+    busy(form, true); errorLine(form, "");
+    try {
+      if ((await api.verifyEmail(email, code)) === "verified") return authScreen("in", "Email verified. Sign in to continue.", email);
+      location.reload();
+    } catch (err) { busy(form, false); errorLine(form, err.message); }
   };
 }
 

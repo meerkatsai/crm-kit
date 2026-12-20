@@ -41,8 +41,14 @@ export class NeonAuthError extends Error {
 }
 
 export interface NeonAuthApi {
-  signUp(input: { email: string; password: string; name: string }, clientIp?: string): Promise<NeonSession>;
+  /** Null when the branch requires a verified email: Neon Auth has emailed a code instead of signing them in. */
+  signUp(input: { email: string; password: string; name: string }, clientIp?: string): Promise<NeonSession | null>;
+  /** Fails with EMAIL_NOT_VERIFIED (403) until the email is verified. */
   signIn(input: { email: string; password: string }, clientIp?: string): Promise<NeonSession>;
+  /** Checks the emailed code. A session if the branch signs people in after verifying, otherwise null. */
+  verifyEmail(input: { email: string; otp: string }, clientIp?: string): Promise<NeonSession | null>;
+  /** Emails a new verification code. */
+  sendVerificationCode(email: string, clientIp?: string): Promise<void>;
   signOut(sessionKey: string): Promise<void>;
   /** Null when the session has ended (signed out, expired or revoked). */
   claimsForSession(sessionKey: string): Promise<AuthClaims | null>;
@@ -75,12 +81,27 @@ export class NeonAuthClient implements NeonAuthApi {
     this.keys = opts.keys ?? createRemoteJWKSet(new URL(`${this.baseUrl}/.well-known/jwks.json`));
   }
 
-  signUp(input: { email: string; password: string; name: string }, clientIp?: string) {
-    return this.startSession("/sign-up/email", input, clientIp);
+  async signUp(input: { email: string; password: string; name: string }, clientIp?: string) {
+    const { session, body } = await this.post("/sign-up/email", input, clientIp);
+    if (session) return session;
+    // With verification required, Neon Auth creates the user and emails a code, but starts no session.
+    const user = (body as { user?: { emailVerified?: boolean } } | null)?.user;
+    if (user && user.emailVerified === false) return null;
+    throw new NeonAuthError(502, "NO_SESSION", "Neon Auth created the account but returned no session.");
   }
 
-  signIn(input: { email: string; password: string }, clientIp?: string) {
-    return this.startSession("/sign-in/email", input, clientIp);
+  async signIn(input: { email: string; password: string }, clientIp?: string) {
+    const { session } = await this.post("/sign-in/email", input, clientIp);
+    if (!session) throw new NeonAuthError(502, "NO_SESSION", "Neon Auth signed in but returned no session.");
+    return session;
+  }
+
+  async verifyEmail(input: { email: string; otp: string }, clientIp?: string) {
+    return (await this.post("/email-otp/verify-email", input, clientIp)).session;
+  }
+
+  async sendVerificationCode(email: string, clientIp?: string) {
+    await this.post("/email-otp/send-verification-otp", { email, type: "email-verification" }, clientIp);
   }
 
   async signOut(sessionKey: string): Promise<void> {
@@ -125,7 +146,8 @@ export class NeonAuthClient implements NeonAuthApi {
     }
   }
 
-  private async startSession(path: string, body: Record<string, string>, clientIp?: string): Promise<NeonSession> {
+  /** POSTs to Neon Auth; returns the session it started, if any, and the response body. */
+  private async post(path: string, body: Record<string, string>, clientIp?: string): Promise<{ session: NeonSession | null; body: unknown }> {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method: "POST",
       headers: {
@@ -138,8 +160,7 @@ export class NeonAuthClient implements NeonAuthApi {
     });
     if (!res.ok) throw await toError(res);
     const cookie = sessionCookie(res.headers);
-    if (!cookie) throw new NeonAuthError(502, "NO_SESSION", "Neon Auth signed in but returned no session.");
-    return { sessionKey: encodeSessionKey(cookie) };
+    return { session: cookie ? { sessionKey: encodeSessionKey(cookie) } : null, body: await res.json().catch(() => null) };
   }
 }
 

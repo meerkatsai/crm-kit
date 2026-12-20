@@ -26,7 +26,7 @@ if (!ownerUrl || !apiUrl || process.env.CRM_TEST_ALLOW_RESET !== "1") {
 const AUTH_BASE = "https://auth.test/neondb/auth";
 let app: ReturnType<typeof createApp>;
 let db: Db;
-let sign: (sub: string, email: string, name: string) => Promise<string>;
+let sign: (sub: string, email: string, name: string, emailVerified?: boolean) => Promise<string>;
 
 type Json = Record<string, any>;
 async function call(token: string | null, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
@@ -53,7 +53,7 @@ before(async () => {
 
   const { publicKey, privateKey } = await generateKeyPair("EdDSA", { crv: "Ed25519" });
   const jwk = { ...(await exportJWK(publicKey)), kid: "test", alg: "EdDSA" };
-  sign = (sub, email, name) => new SignJWT({ email, name, emailVerified: true })
+  sign = (sub, email, name, emailVerified = true) => new SignJWT({ email, name, emailVerified })
     .setProtectedHeader({ alg: "EdDSA", kid: "test" }).setSubject(sub)
     .setIssuer("https://auth.test").setAudience("https://auth.test").setIssuedAt().setExpirationTime("15m").sign(privateKey);
 
@@ -274,6 +274,11 @@ describe("isolation between organizations", () => {
 
     test("an invitation only works for the invited email, once", async () => {
       assert.equal((await call(mallory, "POST", "/invitations/accept", { token })).status, 403);
+      // Someone who signed up with Carol's address but never proved they own it can't take her place.
+      const fakeCarol = await sign("auth-fake-carol", "carol@alpha.test", "Carol", false);
+      const fake = await call(fakeCarol, "POST", "/invitations/accept", { token });
+      assert.equal(fake.status, 403);
+      assert.match(fake.json.error, /Verify your email/);
       const ok = await call(carol, "POST", "/invitations/accept", { token });
       assert.equal(ok.status, 200);
       assert.equal(ok.json.organizationId, alpha);
