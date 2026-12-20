@@ -10,6 +10,7 @@ Field CRM for field sales reps and complex B2B sales operations. It comes with t
 | [`kit/`](kit/) | Reusable Tailwind design kit for a CRM in any vertical: v4 `@theme` tokens, v3 config, component layer, vertical config and a showcase page (`kit.html`). |
 | [`primitives/`](primitives/) | CRM data model. `schema.sql` (v1, lead CRM) and `schema_v2.sql` (complex B2B, field sales, settings and admin: 63 more tables, RLS, stage gates, lead conversion, permissions), with seeds and TypeScript types. |
 | [`build/`](build/) | Tailwind source for the app's stylesheet. |
+| [`db/`](db/) | Multi-tenant database layer: migrations that put the CRM in schema `crm` with per-organization isolation (forced RLS, org-scoped foreign keys, a restricted `crm_app` role) and the tests that prove it. See [`db/README.md`](db/README.md). |
 
 ## What the app covers
 

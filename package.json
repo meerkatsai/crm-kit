@@ -6,10 +6,13 @@
   "scripts": {
     "dev": "npm run build:css && npx --yes http-server app -p 8000 -c-1",
     "build:css": "tailwindcss -i build/app.src.css -o app/css/app.css --minify",
-    "watch:css": "tailwindcss -i build/app.src.css -o app/css/app.css --watch"
+    "watch:css": "tailwindcss -i build/app.src.css -o app/css/app.css --watch",
+    "db:migrate": "node db/migrate.mjs",
+    "test:db": "node --test --test-concurrency=1 db/test/"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
+    "pg": "^8.23.1",
     "tailwindcss": "^4.3.5"
   }
 }
