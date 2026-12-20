@@ -6,7 +6,10 @@ The CRM lives in schema `crm` of the Neon database it shares with the meeting ap
 |---|---|
 | `migrate.mjs` | Applies migrations in order, each in one transaction, and records them in `crm_meta.migrations`. |
 | `migrations/0002_tenant_isolation.sql` | Makes the base schema (`primitives/schema.sql` + `schema_v2.sql`, migration 0001) safe for many orgs. |
-| `test/isolation.test.mjs` | 23 tests: catalog checks for structure, and checks as `crm_app` for what each org can read and write. |
+| `migrations/0003_global_catalogs.sql` | The `permissions` and `notification_types` rows every org needs, without the demo seed. |
+| `migrations/0004_org_provisioning.sql` | The three functions that run before an org is chosen: list memberships, create an org, accept an invitation. |
+| `create-login-role.mjs` | Creates the API's login role with SQL, granted `crm_app` and nothing else. |
+| `test/isolation.test.mjs` | 28 tests: catalog checks for structure, checks as `crm_app` for what each org can read and write, and self-serve sign-up. |
 | `test/fixture.sql` | A small but complete org, loaded into two orgs for the tests. |
 
 ## The rules
@@ -16,12 +19,15 @@ The CRM lives in schema `crm` of the Neon database it shares with the meeting ap
 3. **Foreign keys between tenant tables include `org_id`**, as in `(org_id, deal_id) → deals(org_id, id)`. A row can't point at another org's row, even when written by a role that bypasses RLS.
 4. **Per-record visibility fails closed.** Deals, contacts and companies are visible to their owner, people they're shared with, managers with team access, and roles with view-all. With no user in the context, none are visible. Private memories stay with their owner.
 5. **Uniqueness is per org.** For example, the same email can be a user in two orgs.
-6. **Views run with the caller's rights**, and every function pins its `search_path`. No function runs as its definer.
+6. **Views run with the caller's rights**, and every function pins its `search_path`. Only three functions run as their definer, and the tests fail if any other does. They are the steps that happen before an org is chosen:
+   - `crm.memberships_for(auth_id)` lists the orgs an identity is an active user in.
+   - `crm.provision_org(auth_id, email, name, org_name, max_owned)` creates an org with its defaults (4 roles with permissions, org policies, the 6-stage "New business" pipeline, classifications, contact roles, a 14-day trial) and makes the caller its owner. It refuses past `max_owned` orgs per identity.
+   - `crm.accept_invitation(token_hash, auth_id, email, name)` joins an org, only for the invited email and only once.
 7. **The app's database role is `crm_app`.** It can't bypass RLS, owns nothing, sees no schema but `crm` (no meeting-app tables, no `neon_auth`), and can only append to `audit_log`.
 
 ## How the API must use it
 
-- **Connect** as a LOGIN role granted `crm_app`, never as `neondb_owner`. The owner has BYPASSRLS on Neon. Create the login role per environment, outside migrations, so no password lands in the repo.
+- **Connect** as a LOGIN role granted `crm_app`, never as `neondb_owner`. The owner has BYPASSRLS on Neon. Create the login role per environment with `create-login-role.mjs`, outside migrations, so no password lands in the repo. Don't create it in the Neon console: roles made there join `neon_superuser`.
 - **Set the context first** in every transaction: `select crm.set_request_context($org, $user)`. Take the org from the signed-in user's membership (`crm.users.auth_user_id` = the Neon Auth `sub`), never from the browser. The settings are transaction-local, so this is safe on Neon's pooled connections.
 - **Use one access path.** All database access goes through one `dbFor(orgId)` function. Today it always returns the shared database. Later it can route an org that needs a dedicated Neon project.
 
@@ -35,8 +41,7 @@ DATABASE_URL=<owner connection string> npm run db:migrate
 CRM_TEST_DATABASE_URL=<branch owner connection string> CRM_TEST_ALLOW_RESET=1 npm run test:db
 ```
 
-## Known follow-ups (phase 2)
+## Known follow-ups
 
-- **Provisioning.** A new org needs its defaults before anything else works: company classifications (companies default to `prospect`), roles and role permissions, a pipeline with stages, and contact roles. Add a `crm.provision_org(...)` run by a privileged role. `crm_app` cannot create organizations.
-- **Global catalogs.** The `permissions` and `notification_types` rows are only in `primitives/seed_v2.sql`. Move them into a migration so production gets them without the demo seed.
 - **Visibility performance.** `can_see()` runs once per row on deals, contacts and companies. That's fine at current sizes; measure it once orgs reach tens of thousands of deals.
+- **Removing members.** There is no endpoint yet to deactivate a user or revoke an invitation. Membership is checked on every request, so setting `users.status` away from `active` takes effect at once.

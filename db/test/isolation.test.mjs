@@ -30,6 +30,8 @@ const GLOBAL = new Set(["permissions", "notification_types", "fx_rates"]);
 const RESTRICTIVE = new Set(["deals", "contacts", "companies", "memories"]);
 /** Unique constraints allowed without org_id: globally unique by construction. */
 const UNIQUE_ALLOWED = new Set(["api_tokens.api_tokens_token_hash_key"]);
+/** SECURITY DEFINER functions, reviewed: they act before an org is chosen (0004). */
+const DEFINER_ALLOWED = new Set(["memberships_for", "provision_org", "accept_invitation"]);
 
 let owner;
 let A, B;           // fixture ids per org
@@ -146,10 +148,15 @@ describe("structure", () => {
     assert.deepEqual(rows, []);
   });
 
-  test("functions pin search_path and none run as definer", async () => {
-    const rows = await q(owner, `select proname, prosecdef, proconfig from pg_proc where pronamespace = 'crm'::regnamespace and prokind = 'f'
-      and (prosecdef or proconfig is null or not exists (select 1 from unnest(proconfig) c where c like 'search_path=%'))`);
-    assert.deepEqual(rows, []);
+  test("functions pin search_path; only the reviewed sign-up functions run as definer, for crm_app only", async () => {
+    const unpinned = await q(owner, `select proname from pg_proc where pronamespace = 'crm'::regnamespace and prokind = 'f'
+      and (proconfig is null or not exists (select 1 from unnest(proconfig) c where c like 'search_path=%'))`);
+    assert.deepEqual(unpinned, []);
+    const definers = await q(owner, `select proname, has_function_privilege('public', oid, 'EXECUTE') public_exec,
+        has_function_privilege('crm_app', oid, 'EXECUTE') app_exec
+      from pg_proc where pronamespace = 'crm'::regnamespace and prosecdef order by proname`);
+    assert.deepEqual(definers.map((d) => d.proname), [...DEFINER_ALLOWED].sort());
+    for (const d of definers) assert.ok(!d.public_exec && d.app_exec, `${d.proname}: must be executable by crm_app only`);
   });
 
   test("crm_app cannot log in, bypass RLS or own anything", async () => {
@@ -343,6 +350,85 @@ describe("behaviour as crm_app", () => {
     await asApp(ORG_B, B.mgr, async (c) => {
       const del = await attempt(c, "delete from crm.audit_log");
       assert.equal(del.code, "42501");
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+describe("self-serve organizations", () => {
+  const provision = (c, auth, email, org, max = 5) =>
+    q(c, "select crm.provision_org($1, $2, $3, $4, $5) as id", [auth, email, "New Owner", org, max]).then((r) => r[0].id);
+
+  test("sign-up creates an org with its owner and every default it needs", async () => {
+    await asApp(null, null, async (c) => {
+      const org = await provision(c, "auth-new-1", "Owner@NewCo.test", "NewCo");
+      // The new org and its owner are now the request context.
+      const [ctx] = await q(c, "select crm.current_org() org, crm.current_app_user() usr");
+      assert.equal(ctx.org, org);
+      const [counts] = await q(c, `select
+        (select count(*)::int from crm.organizations) orgs,
+        (select count(*)::int from crm.roles) roles,
+        (select count(*)::int from crm.pipeline_stages) stages,
+        (select count(*)::int from crm.company_classifications) classes,
+        (select count(*)::int from crm.contact_roles) contact_roles,
+        (select count(*)::int from crm.users) users,
+        (select email from crm.users) email,
+        (select crm.permission_effect(crm.current_app_user(), 'admin.billing')::text) billing`);
+      assert.deepEqual(counts, { orgs: 1, roles: 4, stages: 6, classes: 9, contact_roles: 9, users: 1, email: "owner@newco.test", billing: "allow" });
+      // Works straight away: a company (defaults to 'prospect') and a deal in the default pipeline.
+      const [co] = await q(c, "insert into crm.companies (name, owner_user_id) values ('First customer', crm.current_app_user()) returning id");
+      await q(c, `insert into crm.deals (name, pipeline_id, stage_id, company_id, owner_user_id)
+        select 'First deal', p.id, s.id, $1, crm.current_app_user() from crm.pipelines p join crm.pipeline_stages s on s.pipeline_id = p.id and s.sort_order = 1`, [co.id]);
+      const memberships = await q(c, "select org_id, role_key from crm.memberships_for('auth-new-1')");
+      assert.deepEqual(memberships, [{ org_id: org, role_key: "owner" }]);
+    });
+  });
+
+  test("one identity can only own a limited number of orgs", async () => {
+    await asApp(null, null, async (c) => {
+      await provision(c, "auth-cap", "cap@x.test", "First", 1);
+      const r = await attempt(c, "select crm.provision_org('auth-cap', 'cap@x.test', 'Cap', 'Second', 1)");
+      assert.equal(r.code, "54000");
+    });
+  });
+
+  test("sign-up needs an identity, an email and an org name", async () => {
+    await asApp(null, null, async (c) => {
+      for (const args of [["", "a@x.test", "Org"], ["auth", "", "Org"], ["auth", "a@x.test", "  "]]) {
+        const r = await attempt(c, "select crm.provision_org($1, $2, 'n', $3)", args);
+        assert.equal(r.code, "22023");
+      }
+    });
+  });
+
+  test("an invitation adds the invited email to that org only, once", async () => {
+    await asApp(null, null, async (c) => {
+      const org = await provision(c, "auth-inviter", "boss@team.test", "Team");
+      const [role] = await q(c, "select id from crm.roles where key = 'member'");
+      await q(c, "insert into crm.invitations (email, role_id, token_hash) values ('mate@team.test', $1, 'hash-ok')", [role.id]);
+      await q(c, "insert into crm.invitations (email, token_hash, expires_at) values ('late@team.test', 'hash-old', now() - interval '1 day')");
+
+      const wrong = await attempt(c, "select crm.accept_invitation('hash-ok', 'auth-mate', 'someone.else@team.test', 'Mate')");
+      assert.equal(wrong.code, "42501", "a different email must not redeem the invitation");
+      const expired = await attempt(c, "select crm.accept_invitation('hash-old', 'auth-late', 'late@team.test', 'Late')");
+      assert.equal(expired.code, "P0002");
+
+      const [{ id }] = await q(c, "select crm.accept_invitation('hash-ok', 'auth-mate', 'Mate@Team.test', 'Mate') as id");
+      assert.equal(id, org);
+      const [m] = await q(c, "select org_id, role_key from crm.memberships_for('auth-mate')");
+      assert.deepEqual(m, { org_id: org, role_key: "member" });
+      const again = await attempt(c, "select crm.accept_invitation('hash-ok', 'auth-other', 'mate@team.test', 'Mate')");
+      assert.equal(again.code, "P0002", "an invitation can be used once");
+    });
+  });
+
+  test("a new org sees nothing from existing orgs", async () => {
+    await asApp(null, null, async (c) => {
+      await provision(c, "auth-new-2", "solo@new2.test", "New2");
+      for (const t of ["deals", "companies", "contacts", "users", "tasks", "organizations"]) {
+        const [r] = await q(c, `select count(*) filter (where ${t === "organizations" ? "id" : "org_id"} in ($1, $2))::int n from crm.${t}`, [ORG_A, ORG_B]);
+        assert.equal(r.n, 0, `${t}: rows from existing orgs visible`);
+      }
     });
   });
 });
