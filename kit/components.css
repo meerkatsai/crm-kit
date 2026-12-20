@@ -1,0 +1,168 @@
+/* ==========================================================================
+   CRM Design Kit — Components (works with Tailwind v4 theme.css or v3 config)
+   Rules baked in:
+   - 1px #e5e5e5 border before any shadow; no heavy drop shadows on cards
+   - Only radii 6 / 8 / 12 / 16 / 9999
+   - One chromatic colour per component; brand-strong CTA once per surface
+   - Satoshi (font-display) only at 36–48px; KPIs use Inter + tabular-nums
+   ========================================================================== */
+
+@layer components {
+  /* ---------------- Typography helpers ---------------- */
+  .t-display   { @apply font-display text-display text-fg; }
+  .t-h1        { @apply font-display text-heading-lg text-fg; }
+  .t-h2        { @apply text-heading text-fg; }
+  .t-h3        { @apply text-heading-sm font-medium text-fg; }
+  .t-h4        { @apply text-subheading text-fg; }
+  .t-body      { @apply text-body-lg text-fg; }
+  .t-help      { @apply text-label text-fg-muted; }
+  .t-overline  { @apply text-caption font-medium text-fg-subtle; }
+  .link        { @apply text-brand underline-offset-4 hover:underline; }
+  .code        { @apply font-mono text-label text-fg-2 bg-surface-alt border border-line rounded-input px-1.5 py-0.5; }
+  .kbd         { @apply inline-flex items-center h-5 px-1.5 rounded-input border border-line bg-surface-muted font-mono text-micro text-fg-muted; }
+
+  /* ---------------- Buttons ---------------- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 h-9 px-4 rounded-btn border border-transparent
+           text-body font-medium whitespace-nowrap select-none transition-colors duration-150
+           focus-visible:outline-none focus-visible:shadow-focus
+           disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-sm   { @apply h-8 px-3 text-ui; }
+  .btn-lg   { @apply h-11 px-5 text-body-lg; }
+  .btn-icon { @apply w-9 px-0; }
+  .btn-sm.btn-icon { @apply w-8; }
+
+  .btn-primary   { @apply bg-ink text-white shadow-subtle hover:bg-fg-2; }
+  .btn-cta       { @apply bg-brand-strong text-white shadow-subtle hover:bg-brand-deep; }       /* one per surface */
+  .btn-secondary { @apply bg-surface text-fg border-line hover:bg-surface-alt hover:border-line-strong; }
+  .btn-ghost     { @apply bg-transparent text-fg rounded-pill hover:border-line; }
+  .btn-quiet     { @apply bg-transparent text-fg-3 hover:bg-surface-alt hover:text-fg; }
+  .btn-danger    { @apply bg-surface text-danger-ink border-line hover:bg-danger-tint hover:border-danger-tint; }
+  .btn-group     { @apply inline-flex [&>.btn]:rounded-none [&>.btn:first-child]:rounded-l-btn [&>.btn:last-child]:rounded-r-btn [&>.btn+.btn]:-ml-px; }
+
+  /* ---------------- Form controls ---------------- */
+  .label   { @apply block text-label font-medium text-fg-2 mb-1.5; }
+  .help    { @apply mt-1.5 text-label text-fg-muted; }
+  .error   { @apply mt-1.5 text-label text-danger-ink; }
+  .input, .select, .textarea {
+    @apply block w-full bg-surface text-body text-input rounded-input border border-black px-3 py-2
+           placeholder:text-fg-subtle transition-shadow duration-150
+           focus:outline-none focus:shadow-ring
+           disabled:bg-surface-alt disabled:text-fg-disabled disabled:border-line-control;
+  }
+  .input, .select { @apply h-9; }
+  .textarea { @apply min-h-24 resize-y; }
+  .select   { @apply appearance-none pr-8;
+              background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23525252' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 0.6rem center / 14px; }
+  /* [addition] quieter control for dense filters/toolbars/in-table editing */
+  .input-quiet { @apply border-line hover:border-line-strong focus:border-black; }
+  .input-invalid { @apply border-danger focus:shadow-[0_0_0_4px_rgba(220,38,38,0.15)]; }
+  .input-group { @apply flex items-center gap-2 h-9 px-3 bg-surface rounded-input border border-line text-body
+                        focus-within:border-black focus-within:shadow-ring [&>input]:flex-1 [&>input]:min-w-0 [&>input]:w-full [&>input]:bg-transparent [&>input]:outline-none [&>input]:text-input [&>input]:placeholder:text-fg-subtle; }
+  .checkbox, .radio { @apply size-4 border border-line-control text-ink accent-black; }
+  .switch { @apply relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-pill bg-line-strong transition-colors
+                   has-[:checked]:bg-ink [&>input]:sr-only
+                   after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-pill after:bg-white after:shadow-subtle after:transition-transform
+                   has-[:checked]:after:translate-x-4; }
+
+  /* ---------------- Cards & surfaces ---------------- */
+  .card          { @apply bg-surface border border-line rounded-card p-4; }
+  .card-elevated { @apply bg-surface rounded-card-lg p-4 shadow-ring; }
+  .card-muted    { @apply bg-surface-muted rounded-card-lg p-4; }
+  .card-showcase { @apply bg-surface border border-line rounded-card-lg p-4 shadow-float; }
+  .card-header   { @apply flex items-center justify-between gap-2 pb-3 mb-3 border-b border-line; }
+  .card-title    { @apply text-body font-medium text-fg; }
+  .divider       { @apply h-px w-full bg-line; }
+  .section       { @apply py-16; }
+  .section-alt   { @apply py-16 bg-surface-alt; }
+  .container-app { @apply mx-auto w-full max-w-app px-6; }
+
+  /* Stat / KPI */
+  .stat-label { @apply text-label text-fg-muted; }
+  .stat-value { @apply mt-1 text-heading-sm font-semibold text-fg tabular-nums; }
+  .stat-delta-up   { @apply text-label font-medium text-success-ink; }
+  .stat-delta-down { @apply text-label font-medium text-danger-ink; }
+
+  /* ---------------- Badges, status, tags ---------------- */
+  .badge   { @apply inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-caption font-medium text-ink bg-surface-alt border border-line; }
+  .status  { @apply inline-flex items-center gap-1.5 rounded-pill px-2.5 py-1 text-caption font-medium whitespace-nowrap
+                    before:content-[''] before:size-1.5 before:rounded-pill before:bg-current; }
+  .status-success { @apply bg-success-tint text-success-ink; }
+  .status-pending { @apply bg-pending-tint text-pending-ink; }
+  .status-danger  { @apply bg-danger-tint text-danger-ink; }
+  .status-info    { @apply bg-info-tint text-info-ink; }
+  .status-violet  { @apply bg-violet-tint text-violet-ink; }
+  .status-neutral { @apply bg-surface-alt text-fg-muted; }
+  .tag     { @apply inline-flex items-center gap-1.5 rounded-pill border border-line bg-surface px-2.5 py-0.5 text-label text-fg-2; }
+  .pill    { @apply inline-flex items-center gap-2 rounded-pill border border-line bg-surface px-4 py-3 text-body font-medium text-fg; } /* marketing feature pill */
+  .count   { @apply inline-flex min-w-5 h-5 items-center justify-center rounded-pill bg-surface-alt px-1.5 text-micro font-semibold text-fg-muted tabular-nums; }
+
+  /* ---------------- Avatar ---------------- */
+  .avatar    { @apply inline-grid size-8 shrink-0 place-items-center rounded-pill border border-line bg-surface-alt text-label font-medium text-fg-2 overflow-hidden; }
+  .avatar-sm { @apply size-6 text-micro; }
+  .avatar-lg { @apply size-12 text-body; }
+  .avatar-stack { @apply flex -space-x-2 [&>.avatar]:ring-2 [&>.avatar]:ring-white; }
+
+  /* ---------------- Navigation ---------------- */
+  .sidebar        { @apply flex w-60 shrink-0 flex-col gap-1 border-r border-line bg-surface-muted p-3; }
+  .nav-section    { @apply px-2 pt-4 pb-1 text-caption font-medium text-fg-subtle; }
+  .nav-item       { @apply flex h-9 items-center gap-2 rounded-btn px-2 text-body text-fg-3 transition-colors hover:bg-surface-alt hover:text-fg [&>svg]:size-4 [&>svg]:text-fg-subtle; }
+  .nav-item-active{ @apply bg-brand-tint text-fg font-medium hover:bg-brand-tint [&>svg]:text-brand; }
+  .topbar         { @apply flex h-14 items-center gap-3 border-b border-line bg-surface px-4; }
+  .breadcrumb     { @apply flex items-center gap-1.5 text-body text-fg-muted [&>a:hover]:text-fg [&>span:last-child]:text-fg [&>span:last-child]:font-medium; }
+
+  /* Tabs & segmented */
+  .tabs       { @apply flex items-center gap-1 border-b border-line; }
+  .tab        { @apply -mb-px inline-flex h-9 items-center gap-2 border-b-2 border-transparent px-3 text-body text-fg-muted hover:text-fg; }
+  .tab-active { @apply border-fg text-fg font-medium; }
+  .segmented  { @apply inline-flex rounded-btn border border-line bg-surface-alt p-0.5; }
+  .segment    { @apply inline-flex h-7 items-center gap-1.5 rounded-input px-3 text-ui text-fg-muted hover:text-fg; }
+  .segment-active { @apply bg-surface text-fg font-medium shadow-subtle; }
+
+  /* ---------------- Table ---------------- */
+  .table-wrap { @apply overflow-x-auto rounded-card border border-line bg-surface; }
+  .table      { @apply w-full border-collapse text-body; }
+  .table th   { @apply h-10 px-4 text-left text-label font-medium text-fg-muted bg-surface-muted border-b border-line whitespace-nowrap; }
+  .table td   { @apply h-12 px-4 border-b border-line text-fg-2 whitespace-nowrap; }
+  .table tbody tr:last-child td { @apply border-b-0; }
+  .table tbody tr { @apply transition-colors hover:bg-surface-muted; }
+  .table .num { @apply text-right tabular-nums; }
+
+  /* ---------------- Overlays ---------------- */
+  .popover    { @apply rounded-card border border-line bg-surface p-1 shadow-raise; }
+  .menu-item  { @apply flex h-8 w-full items-center gap-2 rounded-input px-2 text-body text-fg-2 hover:bg-surface-alt [&>svg]:size-4 [&>svg]:text-fg-subtle; }
+  .menu-sep   { @apply my-1 h-px bg-line; }
+  .tooltip    { @apply rounded-input bg-ink px-2 py-1 text-label text-white shadow-raise; }
+  .toast      { @apply flex w-80 items-start gap-3 rounded-card border border-line bg-surface p-3 shadow-raise; }
+  .backdrop   { @apply fixed inset-0 bg-black/30 backdrop-blur-[2px]; }
+  .modal      { @apply w-full max-w-lg rounded-card-lg border border-line bg-surface shadow-overlay; }
+  .modal-head { @apply flex items-center justify-between border-b border-line px-5 py-4; }
+  .modal-body { @apply px-5 py-4; }
+  .modal-foot { @apply flex justify-end gap-2 border-t border-line bg-surface-muted px-5 py-3 rounded-b-card-lg; }
+  .sheet      { @apply h-full w-[420px] border-l border-line bg-surface shadow-overlay; }
+
+  /* ---------------- CRM patterns ---------------- */
+  .kanban        { @apply flex gap-3 overflow-x-auto pb-2; }
+  .kanban-col    { @apply flex w-64 shrink-0 flex-col gap-2 rounded-card-lg bg-surface-muted p-2; }
+  .kanban-head   { @apply flex items-center justify-between px-1.5 py-1 text-label font-medium text-fg-2; }
+  .kanban-card   { @apply rounded-card border border-line bg-surface p-3 transition-colors hover:border-line-strong cursor-grab active:cursor-grabbing active:shadow-float; }
+  .field         { @apply grid grid-cols-[120px_1fr] items-center gap-3 py-2; }
+  .field-label   { @apply text-label text-fg-muted; }
+  .field-value   { @apply text-body text-fg truncate; }
+  .timeline      { @apply relative space-y-4 pl-6 before:absolute before:left-[11px] before:top-1 before:bottom-1 before:w-px before:bg-line; }
+  .timeline-dot  { @apply absolute -left-6 top-0 grid size-6 place-items-center rounded-pill border border-line bg-surface text-fg-subtle [&>svg]:size-3; }
+  .empty         { @apply flex flex-col items-center justify-center gap-2 rounded-card-lg border border-dashed border-line-strong bg-surface-muted px-6 py-12 text-center; }
+  .progress      { @apply h-1.5 w-full overflow-hidden rounded-pill bg-surface-alt; }
+  .progress > span { @apply block h-full rounded-pill bg-ink; }
+
+  /* Embeds — product mockups, iframes, charts, maps, docs */
+  .embed       { @apply overflow-hidden rounded-card-lg bg-surface shadow-ring; }
+  .embed-flush { @apply overflow-hidden rounded-t-card-lg bg-surface shadow-ring; } /* mockup: flat bottom */
+  .embed-bar   { @apply flex h-9 items-center gap-1.5 border-b border-line bg-surface-muted px-3 [&>i]:size-2.5 [&>i]:rounded-pill [&>i]:bg-line-strong; }
+  .embed-body  { @apply relative aspect-video w-full [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:size-full [&>iframe]:border-0; }
+
+  /* Backgrounds */
+  .bg-dot-grid { background-image: radial-gradient(rgba(0, 0, 0, 0.08) 1px, transparent 1px); background-size: 16px 16px; }
+  .brand-spectrum { background: var(--brand-spectrum); } /* logo/brand only */
+}
