@@ -1,12 +1,17 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import { bearerToken, type Identities, type Identity } from "./auth/identity.js";
 import { NeonAuthError, type NeonAuthApi } from "./auth/neon-auth.js";
 import type { Db, OrgContext, Tx } from "./db.js";
-import { fromPg, HttpError, invalid, notFound } from "./errors.js";
+import { fromPg, HttpError, notFound } from "./errors.js";
+import { hashToken, parse, parseId, requirePermission } from "./http.js";
+import { mountOnboarding } from "./onboarding/routes.js";
+import type { VoiceService } from "./onboarding/voice.js";
+import type { Website } from "./onboarding/website.js";
 import { RESOURCES, type Resource } from "./routes/resources.js";
+import { isStaff, mountStaff } from "./staff.js";
 
 export interface AppDeps {
   db: Db;
@@ -14,10 +19,18 @@ export interface AppDeps {
   neonAuth?: NeonAuthApi;
   corsOrigins: string[];
   maxOwnedOrgs: number;
+  /** Places Tayra's onboarding calls; without it, onboarding works but offers no call. */
+  voice?: VoiceService;
+  /** Shared with the voice service; it sends this on every /voice request. */
+  voiceSecret?: string;
+  /** Meerkats staff, by verified email (lowercase): they can open the staff pages across all orgs. */
+  staffEmails?: ReadonlySet<string>;
+  /** For tests: stands in for the company-website lookup. */
+  lookUpWebsite?: (domain: string) => Promise<Website | null>;
   log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
-type Vars = { identity: Identity; ctx: OrgContext & { role: string | null } };
+export type Vars = { identity: Identity; ctx: OrgContext & { role: string | null } };
 
 const uuid = z.uuid();
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
@@ -25,6 +38,7 @@ const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
 export function createApp(deps: AppDeps) {
   const app = new Hono<{ Variables: Vars }>();
   const log = deps.log ?? (() => undefined);
+  const staffEmails = deps.staffEmails ?? new Set<string>();
 
   if (deps.corsOrigins.length) {
     app.use("*", cors({ origin: deps.corsOrigins, allowHeaders: ["authorization", "content-type"], maxAge: 600 }));
@@ -129,7 +143,9 @@ export function createApp(deps: AppDeps) {
     const identity = c.get("identity");
     const orgs = await memberships(identity);
     return c.json({
-      identity: { email: identity.email, name: identity.name },
+      identity: { email: identity.email, name: identity.name, staff: isStaff(identity, staffEmails) },
+      /** Whether this server can place Tayra's onboarding calls. */
+      calls: !!deps.voice,
       organizations: orgs.map((m) => ({ id: m.org_id, name: m.org_name, userId: m.user_id, role: m.role_key })),
     });
   });
@@ -188,7 +204,11 @@ export function createApp(deps: AppDeps) {
   };
 
   org.get("/", (c) => inOrg(c, async (tx) => {
-    const [o] = (await tx.query("select id, name, industry, default_currency, timezone, created_at from crm.organizations")).rows;
+    const [o] = (await tx.query(`select id, name, industry, default_currency, timezone, country, date_format, number_format,
+        working_days, week_start, domain, website, headquarters, sales_regions, visit_label, team_size, deals_enabled,
+        discount_approval_pct, onboarded_at, created_at,
+        (select json_build_object('id', s.id, 'status', s.status) from crm.onboarding_sessions s order by s.created_at desc limit 1) as onboarding
+      from crm.organizations`)).rows;
     const [me] = (await tx.query("select id, name, email, title, role_id, manager_id from crm.users where id = crm.current_app_user()")).rows;
     const perms = (await tx.query<{ key: string; effect: string }>(
       "select key, crm.permission_effect(crm.current_app_user(), key)::text as effect from crm.permissions order by key")).rows;
@@ -297,7 +317,11 @@ export function createApp(deps: AppDeps) {
     return c.json({ ok: true });
   }));
 
+  mountOnboarding(app, authed, org, inOrg, { db: deps.db, voice: deps.voice, voiceSecret: deps.voiceSecret,
+    maxOwnedOrgs: deps.maxOwnedOrgs, lookUpWebsite: deps.lookUpWebsite, log });
+
   for (const r of RESOURCES) mountResource(org, r);
+  mountStaff(authed, { db: deps.db, staffEmails });
 
   authed.route("/orgs/:orgId", org);
   app.route("/", authed);
@@ -381,27 +405,6 @@ export function createApp(deps: AppDeps) {
   }
 }
 
-/** Checks the signed-in user's role grant and the org ceiling for a permission. */
-async function requirePermission(tx: Tx, key: string): Promise<void> {
-  const { rows } = await tx.query<{ effect: string }>(
-    "select crm.permission_effect(crm.current_app_user(), $1)::text as effect", [key]);
-  const effect = rows[0]?.effect;
-  if (effect === "allow") return;
-  if (effect === "approve") throw new HttpError(403, "This needs approval in Human Command.", { permission: key, effect });
-  throw new HttpError(403, "Your role doesn't allow this.", { permission: key });
-}
-
-function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
-  const r = schema.safeParse(input ?? {});
-  if (!r.success) throw invalid(r.error);
-  return r.data;
-}
-
-function parseId(value: string | undefined): string {
-  if (!value || !uuid.safeParse(value).success) throw notFound();
-  return value;
-}
-
 function pickFilters(c: Context, allowed: string[]): [string, string][] {
   return allowed.flatMap((k) => {
     const v = c.req.query(k);
@@ -418,9 +421,6 @@ function singular(path: string): string {
   return path.endsWith("ies") ? path.slice(0, -3) + "y" : path.replace(/s$/, "");
 }
 
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
 
 function clientIp(c: Context): string | undefined {
   return c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || undefined;

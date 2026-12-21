@@ -8,6 +8,8 @@ The CRM lives in schema `crm` of the Neon database it shares with the meeting ap
 | `migrations/0002_tenant_isolation.sql` | Makes the base schema (`primitives/schema.sql` + `schema_v2.sql`, migration 0001) safe for many orgs. |
 | `migrations/0003_global_catalogs.sql` | The `permissions` and `notification_types` rows every org needs, without the demo seed. |
 | `migrations/0004_org_provisioning.sql` | The three functions that run before an org is chosen: list memberships, create an org, accept an invitation. |
+| `migrations/0005_voice_onboarding.sql` | Voice onboarding: the org's locale and profile columns, onboarding sessions, and the voice service's one-call lookup. |
+| `migrations/0006_staff_onboarding.sql` | Two read-only functions that let Meerkats staff list and open onboarding calls across organizations. |
 | `create-login-role.mjs` | Creates the API's login role with SQL, granted `crm_app` and nothing else. |
 | `test/isolation.test.mjs` | 28 tests: catalog checks for structure, checks as `crm_app` for what each org can read and write, and self-serve sign-up. |
 | `test/fixture.sql` | A small but complete org, loaded into two orgs for the tests. |
@@ -19,10 +21,13 @@ The CRM lives in schema `crm` of the Neon database it shares with the meeting ap
 3. **Foreign keys between tenant tables include `org_id`**, as in `(org_id, deal_id) → deals(org_id, id)`. A row can't point at another org's row, even when written by a role that bypasses RLS.
 4. **Per-record visibility fails closed.** Deals, contacts and companies are visible to their owner, people they're shared with, managers with team access, and roles with view-all. With no user in the context, none are visible. Private memories stay with their owner.
 5. **Uniqueness is per org.** For example, the same email can be a user in two orgs.
-6. **Views run with the caller's rights**, and every function pins its `search_path`. Only three functions run as their definer, and the tests fail if any other does. They are the steps that happen before an org is chosen:
+6. **Views run with the caller's rights**, and every function pins its `search_path`. Only six functions run as their definer, and the tests fail if any other does. Three are the steps that happen before an org is chosen:
    - `crm.memberships_for(auth_id)` lists the orgs an identity is an active user in.
    - `crm.provision_org(auth_id, email, name, org_name, max_owned)` creates an org with its defaults (4 roles with permissions, org policies, the 6-stage "New business" pipeline, classifications, contact roles, a 14-day trial) and makes the caller its owner. It refuses past `max_owned` orgs per identity.
    - `crm.accept_invitation(token_hash, auth_id, email, name)` joins an org, only for the invited email and only once.
+   The other three serve voice onboarding:
+   - `crm.onboarding_call_context(session, token_hash)` lets the voice service act for the one call it holds a token for.
+   - `crm.staff_onboarding_sessions(limit)` and `crm.staff_onboarding_session(id)` read onboarding calls across orgs, for the Meerkats staff page. They return only the session, the org's name and the caller's name and email. The API calls them only for a verified email in `STAFF_EMAILS`.
 7. **The app's database role is `crm_app`.** It can't bypass RLS, owns nothing, sees no schema but `crm` (no meeting-app tables, no `neon_auth`), and can only append to `audit_log`.
 
 ## How the API must use it

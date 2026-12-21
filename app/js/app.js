@@ -16,8 +16,9 @@ import * as live from "./views/live.js";
 import * as settings from "./views/settings.js";
 import * as contacts from "./views/contacts.js";
 import * as cloud from "./cloud.js";
+import * as staffOnboarding from "./views/staff_onboarding.js";
 
-const MODS = [today, pipeline, deal, accounts, contacts, visits, tasks, approvals, ask, activity, live, settings];
+const MODS = [today, pipeline, deal, accounts, contacts, visits, tasks, approvals, ask, activity, live, settings, staffOnboarding];
 const merge = (k) => Object.assign({}, ...MODS.map((m) => m[k] || {}));
 const ACTIONS = merge("actions"), CHANGES = merge("changes"), INPUTS = merge("inputs"), SUBMITS = merge("submits");
 
@@ -25,7 +26,11 @@ const NAV = [
   ["today", "Today", "home"], ["pipeline", "Pipeline", "kanban"], ["visits", "Visits", "route"], ["accounts", "Accounts", "building"], ["contacts", "Contacts", "users"],
   ["tasks", "Action items", "checksq"], ["approvals", "Human Command", "shield"], ["ask", "Ask", "sparkles"],
 ];
-const NAV2 = [["activity", "Activity", "activity"], ["live", "Meerkats live", "db"], ["settings", "Settings", "settings"]];
+const NAV2_BASE = [["activity", "Activity", "activity"], ["live", "Meerkats live", "db"], ["settings", "Settings", "settings"]];
+// Meerkats staff also see every organization's onboarding calls.
+const NAV2 = [];
+const setStaffNav = () => NAV2.splice(0, NAV2.length, ...NAV2_BASE.slice(0, 2), ...(cloud.info().identity?.staff ? [["onboarding-calls", "Onboarding calls", "phone"]] : []), NAV2_BASE[2]);
+setStaffNav();
 // Sidebar: always on screen. Collapsed = icon rail. Preference remembered per browser; first visit collapses on narrow screens.
 let collapsed = (() => { try { const v = localStorage.getItem("fieldcrm.sidebar"); if (v) return v === "collapsed"; } catch {} return window.innerWidth < 900; })();
 function setCollapsed(v) { collapsed = v; try { localStorage.setItem("fieldcrm.sidebar", v ? "collapsed" : "open"); } catch {} render(); }
@@ -38,6 +43,7 @@ const route = () => {
   if (h.startsWith("account-")) return { name: "accounts", view: () => accounts.renderAccount(h.slice(8)), title: "Account" };
   if (h.startsWith("contact-")) return { name: "contacts", view: () => contacts.renderContact(h.slice(8)), title: "Contact" };
   if (h.startsWith("settings")) return { name: "settings", view: () => settings.render(h.slice(9) || "profile"), title: "Settings" };
+  if (h.startsWith("onboarding-calls") && cloud.info().identity?.staff) return { name: "onboarding-calls", view: () => staffOnboarding.render(h.slice(17) || null), title: "Onboarding calls" };
   const map = { today, pipeline, visits, accounts, contacts, tasks, approvals, ask, activity, live, settings };
   const m = map[h] || today; const name = map[h] ? h : "today";
   return { name, view: () => m.render(), title: [...NAV, ...NAV2].find((n) => n[0] === name)?.[1] || "Today" };
@@ -197,6 +203,7 @@ document.addEventListener("drop", (e) => { const col = e.target.closest?.("[data
 
 // Start: the demo, or this person's organization from the server, or a sign-in screen.
 const mode = await cloud.boot();
+setStaffNav();
 if (mode !== "auth") {
   window.addEventListener("hashchange", render);
   st.subscribe(render);

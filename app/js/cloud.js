@@ -5,6 +5,7 @@
 import * as api from "./api.js";
 import * as st from "./store.js";
 import { esc, toast } from "./ui.js";
+import * as onboarding from "./onboarding.js";
 
 let identity = null, orgs = [], current = null;
 export const info = () => ({ identity, orgs, current });
@@ -12,11 +13,14 @@ export const info = () => ({ identity, orgs, current });
 // ---------- start ----------
 /** Decide what to show. Returns "demo", "cloud", or "auth" (a sign-in screen is up and the app waits). */
 export async function boot() {
+  // An invitation link: keep its token through sign-in, then redeem it.
+  const invite = new URLSearchParams(location.search).get("invite");
+  if (invite) { sessionStorage.setItem("fieldcrm.invite", invite); history.replaceState(null, "", location.pathname + location.hash); api.setMode(null); }
   if (api.mode() === "demo") return "demo";
   if (!api.session()) { authScreen(); return "auth"; }
   try {
     const me = await api.call("GET", "/me");
-    identity = me.identity; orgs = me.organizations;
+    identity = { ...me.identity, calls: me.calls !== false }; orgs = me.organizations;
   } catch (e) {
     if (e.status === 401) { authScreen(); return "auth"; }
     fullPage(`<p class="text-body font-medium">Can't reach the server</p><p class="t-help mt-1">${esc(e.message)}</p>
@@ -24,9 +28,24 @@ export async function boot() {
     document.getElementById("use-demo").onclick = useDemo;
     return "auth";
   }
-  if (!orgs.length) { orgScreen(); return "auth"; }
+  const pending = sessionStorage.getItem("fieldcrm.invite");
+  if (pending) {
+    sessionStorage.removeItem("fieldcrm.invite");
+    try { const { organizationId } = await api.call("POST", "/invitations/accept", { token: pending }); api.setOrg(organizationId); location.reload(); return "auth"; }
+    catch (e) { toast(`Couldn't accept the invitation: ${e.message}`, "danger"); }
+  }
+  if (!orgs.length) { onboarding.aboutYou(identity); return "auth"; }
   current = orgs.find((o) => o.id === api.orgId()) || orgs[0];
   api.setOrg(current.id);
+  // A new org whose setup isn't finished goes back to where it left off (admins only; others just use the CRM).
+  try {
+    const head = await api.org("GET", "");
+    const ob = head.organization.onboarding;
+    if (ob && !["applied", "skipped"].includes(ob.status) && head.permissions["admin.org"]) {
+      const { onboarding: s } = await api.org("GET", "/onboarding");
+      if (onboarding.resume(s)) return "auth";
+    }
+  } catch {}
   fullPage(`<p class="t-help">Loading ${esc(current.name)}…</p>`, false);
   try { await enterOrg(); }
   catch (e) {
@@ -120,8 +139,9 @@ function codeScreen(email, note = "") {
   };
 }
 
-/** No organization yet, or adding another one. */
+/** Adding another organization: the same About-you page and call as the first one. */
 export function orgScreen() {
+  if (identity) return onboarding.aboutYou(identity, { onBack: () => location.reload() });
   const first = !orgs.length;
   fullPage(`<p class="text-subheading">${first ? "Set up your organization" : "New organization"}</p>
     <p class="t-help mt-1">${first ? `Signed in as ${esc(identity?.email || "")}. ` : ""}Your team's accounts, deals and visits live here. Only people you invite can see them.</p>
@@ -173,7 +193,8 @@ async function snapshot() {
     list("/contacts?limit=500", "contacts"), list("/deals?limit=500", "deals"), list("/deal-contacts", "deal_contacts"),
     list("/tasks?limit=500", "tasks"), list("/visits?limit=500", "visits"), list("/notes?limit=500", "notes"),
     list("/quotes?limit=500", "quotes"), list("/activities?limit=300", "activities")]);
-  return { o, members, pipelines, companies, sites, assets, contacts, deals, dealContacts, tasks, visits, notes, quotes, activities };
+  const setup = await api.org("GET", "/setup").catch(() => null);
+  return { o, members, pipelines, companies, sites, assets, contacts, deals, dealContacts, tasks, visits, notes, quotes, activities, setup };
 }
 
 function build(x) {
@@ -254,7 +275,10 @@ function build(x) {
       products: [], approvals: [], chat: [], settings: { repDiscountLimit: 10, currency, agents: { followup: "draft", crm: "propose", guard: "act", briefing: "act" } } }),
     cloud: true, version: 2, me: meRow.id, perms: x.o.permissions, users, accounts, contacts, deals, tasks, visits, events,
   };
-  s.org = { ...ORG_DEFAULTS, ...(local?.org || {}), name: o.name, industry: o.industry || "", currency, timezone: o.timezone || "Asia/Kolkata" };
+  s.org = { ...ORG_DEFAULTS, ...(local?.org || {}), name: o.name, industry: o.industry || "", currency, timezone: o.timezone || "Asia/Kolkata",
+    country: o.country || "", dateFormat: o.date_format || "DD/MM/YYYY", numberFormat: o.number_format || "en-IN", workingDays: o.working_days || [1, 2, 3, 4, 5],
+    visitLabel: o.visit_label || "Visit", dealsEnabled: o.deals_enabled !== false, headquarters: o.headquarters || null, regions: o.sales_regions || [] };
+  if (x.setup) applySetup(s, x.setup, o);
   st.ensureAdmin(s);
   s.sectors = [...new Set([...(s.sectors || []), ...accounts.map((a) => a.industry).filter(Boolean)])];
   return s;
@@ -263,6 +287,22 @@ function build(x) {
 async function enterOrg() {
   const state = build(await snapshot());
   st.enterCloud(state, remote, localKey());
+}
+
+// The setup the server holds (from onboarding or Settings) replaces this browser's copy of it.
+const UI_TYPE = { long_text: "text", currency: "number", multi_select: "select", url: "text", email: "text", phone: "text" };
+const UI_OBJECT = { company: "account", contact: "contact", deal: "deal", visit: "visit" };
+function applySetup(s, x, o) {
+  if (x.fields.length) s.customFields = x.fields.filter((f) => UI_OBJECT[f.object_type]).map((f) => ({ id: f.id, object: UI_OBJECT[f.object_type], key: f.key, label: f.label,
+    type: UI_TYPE[f.field_type] || f.field_type, fieldType: f.field_type, options: f.options || [], required: !!f.required, accountTypes: f.account_types || [], server: true }));
+  if (x.products.length) s.products = x.products.filter((p) => !p.archived_at).map((p) => ({ id: p.id, sku: p.sku, name: p.name, unit: p.unit, category: p.category || "",
+    price: Number(p.prices?.[currency] ?? Object.values(p.prices || {})[0] ?? 0) }));
+  const c = x.context;
+  if (c) s.orgContext = { offering: c.offering || "", icp: c.icp || "", segments: c.customer_segments || [], geography: c.target_geography || [],
+    competitors: c.competitors || [], internal: c.internal_notes || "" };
+  if (x.territories.length) s.territories = x.territories;
+  s.settings = { ...s.settings, currency, ...(o.discount_approval_pct != null ? { repDiscountLimit: Number(o.discount_approval_pct) } : {}) };
+  if (x.me?.briefing_time) s.briefTime = x.me.briefing_time.slice(0, 5);
 }
 
 // ---------- after a refused write: reload what the server has ----------

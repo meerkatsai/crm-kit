@@ -32,7 +32,7 @@ export function renderAccount(id) {
   const deals = s.deals.filter((d) => d.accountId === a.id), contacts = s.contacts.filter((c) => c.accountId === a.id && !c.archived);
   const roleOf = (cid) => deals.flatMap((d) => d.stakeholders).find((x) => x.contactId === cid);
   const events = s.events.filter((e) => e.entityId === a.id || deals.some((d) => d.id === e.entityId)).sort((x, y) => y.occurred_at.localeCompare(x.occurred_at)).slice(0, 12);
-  const edit = st.allowed("accounts.edit"); const v = visitDue(a); const cfs = s.customFields.filter((f) => f.object === "account");
+  const edit = st.allowed("accounts.edit"); const v = visitDue(a); const cfs = fieldsFor(a);
   return `
   <div class="breadcrumb mb-3"><a href="#accounts">Accounts</a>${I("chevron", "size-3.5")}<span>${esc(a.name)}</span></div>
   <div class="mb-5 flex flex-wrap items-center justify-between gap-3"><div class="flex items-center gap-3">${avatar(a.name, "avatar-lg")}<div><h1 class="t-h3">${esc(a.name)}</h1><p class="t-help text-body">${esc(a.industry)} · Tier ${esc(a.tier)} · ${esc(a.classification)}${a.domain ? ` · ${esc(a.domain)}` : ""} · owned by ${esc(st.user(a.ownerId).name)}</p></div></div>
@@ -53,8 +53,14 @@ export function renderAccount(id) {
   </div></div>`;
 }
 
+/** Account fields: shared ones, plus those for the account's type (Doctor, Chemist…) once it has one. */
+function fieldsFor(a) {
+  const type = a?.custom?.account_type;
+  return st.state().customFields.filter((f) => f.object === "account" && (!f.accountTypes?.length || !type || f.accountTypes.includes(type)));
+}
+
 function accountForm(a) {
-  const s = st.state(); const cfs = s.customFields.filter((f) => f.object === "account");
+  const s = st.state(); const cfs = fieldsFor(a);
   openModal(`${modalHead(a ? `Edit ${a.name}` : "New account")}<form data-submit="acc-save" data-id="${a?.id || ""}"><div class="modal-body grid gap-3 sm:grid-cols-2">
     <div class="sm:col-span-2"><label class="label" for="ac-name">Company name</label><input id="ac-name" name="name" class="input" required value="${esc(a?.name || "")}"></div>
     <div><label class="label" for="ac-ind">Industry (sector)</label><input id="ac-ind" name="industry" class="input" list="sector-list" value="${esc(a?.industry || "")}"><datalist id="sector-list">${s.sectors.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></div>

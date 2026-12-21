@@ -38,6 +38,14 @@ export const MIGRATIONS = [
     id: "0004_org_provisioning",
     sql: () => "set local search_path = crm, pg_catalog;\n" + read("db/migrations/0004_org_provisioning.sql"),
   },
+  {
+    id: "0005_voice_onboarding",
+    sql: () => "set local search_path = crm, pg_catalog;\n" + read("db/migrations/0005_voice_onboarding.sql"),
+  },
+  {
+    id: "0006_staff_onboarding",
+    sql: () => "set local search_path = crm, pg_catalog;\n" + read("db/migrations/0006_staff_onboarding.sql"),
+  },
 ];
 
 export async function migrate(client, { demoSeed = false, log = console.log } = {}) {

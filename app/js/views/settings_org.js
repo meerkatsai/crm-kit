@@ -107,7 +107,7 @@ function pipeline() {
       ${sample.length ? `<div class="mt-1 divide-y divide-line">${sample.map((g) => `<label class="flex items-center justify-between gap-3 py-1.5"><span class="flex items-center gap-1.5 text-label ${st.gateOff(x.id, g.label) ? "text-fg-subtle line-through" : "text-fg-2"}">${I("lock", "size-3")}${esc(g.label)}</span>${sw(!st.gateOff(x.id, g.label), `data-change="gate-toggle" data-s="${x.id}" data-l="${esc(g.label)}"`, g.label)}</label>`).join("")}</div>` : '<p class="text-label text-fg-subtle">No entry criteria</p>'}</div></li>`; }).join("")}</ol>`);
 }
 function fields() {
-  const s = st.state(); const O = { contact: "Contacts", account: "Accounts", deal: "Deals" };
+  const s = st.state(); const O = { contact: "Contacts", account: "Accounts", deal: "Deals", visit: "Visits" };
   return gate("admin.org", `<div class="table-wrap max-w-4xl"><table class="table"><thead><tr><th>Field</th><th>On</th><th>Type</th><th>Options</th><th>Required</th><th></th></tr></thead><tbody>
   ${s.customFields.map((f) => `<tr><td><p class="font-medium text-fg">${esc(f.label)}</p><p class="font-mono text-caption text-fg-subtle">${esc(f.key)}</p></td><td>${O[f.object]}</td><td>${esc(f.type)}</td><td class="text-fg-muted">${esc(f.options.join(", ") || "—")}</td>
     <td>${sw(f.required, `data-change="cf-req" data-id="${f.id}"`, `${f.label} required`)}</td><td class="text-right"><button type="button" class="btn btn-quiet btn-sm" data-action="cf-del" data-id="${f.id}">Remove</button></td></tr>`).join("") || '<tr><td colspan="6" class="t-help">No custom fields yet.</td></tr>'}</tbody></table></div>

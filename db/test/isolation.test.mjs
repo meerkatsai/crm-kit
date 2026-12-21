@@ -31,7 +31,9 @@ const RESTRICTIVE = new Set(["deals", "contacts", "companies", "memories"]);
 /** Unique constraints allowed without org_id: globally unique by construction. */
 const UNIQUE_ALLOWED = new Set(["api_tokens.api_tokens_token_hash_key"]);
 /** SECURITY DEFINER functions, reviewed: they act before an org is chosen (0004). */
-const DEFINER_ALLOWED = new Set(["memberships_for", "provision_org", "accept_invitation"]);
+// Sign-up, the voice service's one-call lookup, and Meerkats staff reading onboarding calls.
+const DEFINER_ALLOWED = new Set(["memberships_for", "provision_org", "accept_invitation", "onboarding_call_context",
+  "staff_onboarding_session", "staff_onboarding_sessions"]);
 
 let owner;
 let A, B;           // fixture ids per org
