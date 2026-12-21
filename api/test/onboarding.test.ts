@@ -400,6 +400,12 @@ describe("staff pick the voice agent", () => {
     row = (await req(domainStaffApp, sam, "GET", "/staff/onboarding")).json.sessions.find((x: Json) => x.id === id);
     assert.equal(row.engine, "openai_realtime");
 
+    // Deepgram's Voice Agent is one of the choices too.
+    await db.asMember("auth-sam", org, (tx) => tx.query("update crm.onboarding_sessions set status = 'no_answer'"));
+    const dg = await req(domainStaffApp, sam, "POST", `/orgs/${org}/onboarding/call`, { engine: "deepgram_agent" });
+    assert.equal(dg.status, 200, JSON.stringify(dg.json));
+    assert.equal((await req(domainStaffApp, sam, "GET", `/staff/onboarding/${id}`)).json.session.engine, "deepgram_agent");
+
     // No choice: the voice service's default, recorded as null.
     await db.asMember("auth-sam", org, (tx) => tx.query("update crm.onboarding_sessions set status = 'no_answer'"));
     await req(domainStaffApp, sam, "POST", `/orgs/${org}/onboarding/call`);

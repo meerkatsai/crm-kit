@@ -16,8 +16,7 @@ from bot import OPENING
 
 CFG = Config(public_url="https://voice.test", crm_api_url="https://crm.test", shared_secret="s" * 40,
              plivo_auth_id="MAID", plivo_auth_token="plivo-token", plivo_from="+918000000000",
-             sarvam_api_key="sv", deepgram_api_key="dg", elevenlabs_api_key="el", elevenlabs_voice_id="voice",
-             anthropic_api_key="ak")
+             sarvam_api_key="sv", deepgram_api_key="dg", anthropic_api_key="ak")
 CTX = {"person": {"firstName": "Alice", "role": "Founder", "city": "Pune"},
        "company": {"name": "Alpha Pharma", "industry": "Pharmaceuticals", "teamSize": "11-50",
                    "website": {"url": "https://alphapharma.in/", "title": "Alpha", "description": "Generic medicines."}},
@@ -146,13 +145,13 @@ def test_each_call_can_pick_a_voice_agent_that_has_its_keys():
     c, _ = client()  # Claude + Sarvam by default; no OpenAI key
     health = c.get("/health").json()
     assert health["default"] == "claude_sarvam"
-    assert health["engines"] == ["claude_sarvam", "claude_deepgram"], "only agents with every key they need"
+    assert health["engines"] == ["claude_sarvam", "claude_deepgram", "deepgram_agent"], "only agents with every key they need"
     r = c.post("/calls", json={**body, "engine": "openai_realtime"}, headers=h)
     assert r.status_code == 503 and "OPENAI_API_KEY" in r.json()["error"]
     assert c.post("/calls", json={**body, "engine": "gemini"}, headers=h).status_code == 400
     assert c.post("/calls", json={**body, "engine": "claude_deepgram"}, headers=h).status_code == 200
     p = next(iter(c.app.state.pending.values()))
-    assert p.cfg.llm_provider == "anthropic" and p.cfg.speech_provider == "deepgram_elevenlabs"
+    assert p.cfg.llm_provider == "anthropic" and p.cfg.speech_provider == "deepgram"
 
     both = Config(**{**CFG.__dict__, "openai_api_key": "ok", "llm_provider": "openai_realtime"})
     c2, _ = client(both)
@@ -194,11 +193,7 @@ def test_smoke_the_real_pipeline_parts_build():
     """Builds the actual Pipecat services with dummy keys: catches wrong setting names without calling anyone."""
     from bot import make_llm, make_tools, transcript_of
     from pipecat.processors.aggregators.llm_context import LLMContext
-    from pipecat.services.deepgram.stt import DeepgramSTTService
-    from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
     make_llm(CFG, system_prompt(CTX))
-    DeepgramSTTService(api_key="x", settings=DeepgramSTTService.Settings(model="nova-3", language="en-IN"))
-    ElevenLabsTTSService(api_key="x", settings=ElevenLabsTTSService.Settings(voice="v", model="eleven_flash_v2_5"))
     ctx = LLMContext(tools=make_tools())
     ctx.add_messages([{"role": "assistant", "content": "Hi Alice"}, {"role": "user", "content": [{"type": "text", "text": "Hello"}]},
                       {"role": "tool", "content": "{}", "tool_call_id": "x"}])
@@ -250,17 +245,30 @@ def test_haiku_with_sarvam_ears_and_voice():
         return (next(p for p in procs if isinstance(p, SarvamRealtimeSTTService)),
                 next(p for p in procs if isinstance(p, SarvamTTSService)))
     stt, tts = ears_and_voice(CFG)
-    assert str(stt._settings.language) == "en-IN"
+    # Callers mix Hindi and English: Sarvam detects the language and keeps the mix, Tayra speaks English.
+    assert stt._settings.language is None and stt._settings.mode == "codemix"
     assert tts._settings.model == "bulbul:v4-flash" and str(tts._settings.language) == "en-IN"
-    voiced = Config(**{**CFG.__dict__, "sarvam_voice": "some_v4_voice", "sarvam_language": "hi-IN"})
+    voiced = Config(**{**CFG.__dict__, "sarvam_voice": "some_v4_voice", "sarvam_language": "hi-IN",
+                       "sarvam_stt_language": "hi-IN", "sarvam_stt_mode": "transcribe"})
     stt, tts = ears_and_voice(voiced)
-    assert tts._settings.voice == "some_v4_voice" and str(stt._settings.language) == "hi-IN"
+    assert tts._settings.voice == "some_v4_voice" and str(tts._settings.language) == "hi-IN"
+    assert str(stt._settings.language) == "hi-IN" and stt._settings.mode == "transcribe"
+    from pipecat.turns.user_mute.mute_until_first_bot_complete_user_mute_strategy import (
+        MuteUntilFirstBotCompleteUserMuteStrategy)
+    assert any(isinstance(s, MuteUntilFirstBotCompleteUserMuteStrategy) for s in user_agg._params.user_mute_strategies), \
+        "the caller's hello mustn't start a second greeting"
 
-    older = Config(**{**CFG.__dict__, "speech_provider": "deepgram_elevenlabs"})
-    names = [type(p).__name__ for p in make_pipeline(older, FakeTransport(), llm, user_agg, assistant_agg).processors]
-    assert "DeepgramSTTService" in names and "ElevenLabsTTSService" in names
-    older_user, _ = make_aggregators(older, LLMContext())
-    assert older_user._params.vad_analyzer is None, "Deepgram path keeps Pipecat's default"
+    dg = Config(**{**CFG.__dict__, "speech_provider": "deepgram"})
+    procs = make_pipeline(dg, FakeTransport(), llm, user_agg, assistant_agg).processors
+    from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+    from pipecat.services.deepgram.tts import DeepgramTTSService
+    flux = next(p for p in procs if isinstance(p, DeepgramFluxSTTService))
+    aura = next(p for p in procs if isinstance(p, DeepgramTTSService))
+    assert flux._settings.model == "flux-general-multi" and [str(h) for h in flux._settings.language_hints] == ["en", "hi"]
+    assert aura._settings.voice == "aura-2-thalia-en"
+    dg_user, _ = make_aggregators(dg, LLMContext())
+    assert dg_user._params.vad_analyzer is None, "Flux decides when they've finished"
+    assert dg_user._params.user_mute_strategies, "Deepgram path also waits for the greeting"
 
 
 def test_openai_realtime_builds_one_service_for_hearing_and_speaking():
@@ -289,14 +297,17 @@ def test_openai_realtime_builds_one_service_for_hearing_and_speaking():
 
 
 def test_each_engine_asks_only_for_its_own_keys():
-    base = {k: v for k, v in CFG.__dict__.items() if not k.endswith("api_key") and k != "elevenlabs_voice_id"}
+    base = {k: v for k, v in CFG.__dict__.items() if not k.endswith("api_key")}
     rt = Config(**{**base, "llm_provider": "openai_realtime"})
     assert rt.missing() == ["OPENAI_API_KEY"] and rt.engine == "openai_realtime:gpt-realtime-2.1"
     claude = Config(**{**base, "llm_provider": "anthropic"})
     assert set(claude.missing()) == {"ANTHROPIC_API_KEY", "SARVAM_API_KEY"}
     assert claude.engine == "anthropic:claude-haiku-5-5+sarvam"
-    older = Config(**{**base, "llm_provider": "anthropic", "speech_provider": "deepgram_elevenlabs"})
-    assert set(older.missing()) == {"DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"}
+    dg = Config(**{**base, "llm_provider": "anthropic", "speech_provider": "deepgram"})
+    assert set(dg.missing()) == {"DEEPGRAM_API_KEY", "ANTHROPIC_API_KEY"}, "Deepgram listens and speaks: no ElevenLabs"
+    agent = Config(**{**base, "llm_provider": "deepgram_agent"})
+    assert agent.missing() == ["DEEPGRAM_API_KEY"], "Deepgram runs Claude itself: no Anthropic key"
+    assert agent.engine == "deepgram_agent:claude-haiku-5-5"
     assert "SPEECH_PROVIDER" in Config(**{**base, "speech_provider": "nope"}).missing()
     assert Config(**{**base, "llm_provider": "nope"}).missing() == ["LLM_PROVIDER"]
 

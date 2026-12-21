@@ -49,7 +49,7 @@ const wirePhone = (getCountry, setCountry) => {
 };
 // ---------- Meerkats staff: pick the voice agent for a test call ----------
 export const ENGINE_LABELS = { openai_realtime: "GPT Realtime (OpenAI)", claude_sarvam: "Claude Haiku 5.5 + Sarvam",
-  claude_deepgram: "Claude Haiku 5.5 + Deepgram and ElevenLabs" };
+  claude_deepgram: "Claude Haiku 5.5 + Deepgram (Pipecat)", deepgram_agent: "Deepgram Voice Agent (Claude Haiku 5.5)" };
 /** Fills the slot with the voice agent picker, for staff only. Agents without their keys are shown, but can't be picked. */
 async function enginePicker() {
   const slot = $("eng-slot");

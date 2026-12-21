@@ -2,7 +2,7 @@
 // conversation. The API only asks it to call someone, with a token good for that one call.
 
 /** The voice agents a call can use; the voice service's settings pick the default. */
-export const ENGINES = ["openai_realtime", "claude_sarvam", "claude_deepgram"] as const;
+export const ENGINES = ["openai_realtime", "claude_sarvam", "claude_deepgram", "deepgram_agent"] as const;
 export type Engine = (typeof ENGINES)[number];
 
 export interface PlaceCall { sessionId: string; token: string; to: string; engine?: Engine | null }

@@ -11,6 +11,7 @@ The CRM lives in schema `crm` of the Neon database it shares with the meeting ap
 | `migrations/0005_voice_onboarding.sql` | Voice onboarding: the org's locale and profile columns, onboarding sessions, and the voice service's one-call lookup. |
 | `migrations/0006_staff_onboarding.sql` | Two read-only functions that let Meerkats staff list and open onboarding calls across organizations. |
 | `migrations/0007_call_engine.sql` | Records which voice agent each onboarding call used; the staff functions return it. |
+| `migrations/0008_deepgram_agent.sql` | Adds Deepgram's Voice Agent to the voice agents a call can record. |
 | `create-login-role.mjs` | Creates the API's login role with SQL, granted `crm_app` and nothing else. |
 | `test/isolation.test.mjs` | 28 tests: catalog checks for structure, checks as `crm_app` for what each org can read and write, and self-serve sign-up. |
 | `test/fixture.sql` | A small but complete org, loaded into two orgs for the tests. |

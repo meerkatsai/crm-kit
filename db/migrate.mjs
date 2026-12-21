@@ -50,6 +50,10 @@ export const MIGRATIONS = [
     id: "0007_call_engine",
     sql: () => "set local search_path = crm, pg_catalog;\n" + read("db/migrations/0007_call_engine.sql"),
   },
+  {
+    id: "0008_deepgram_agent",
+    sql: () => "set local search_path = crm, pg_catalog;\n" + read("db/migrations/0008_deepgram_agent.sql"),
+  },
 ];
 
 export async function migrate(client, { demoSeed = false, log = console.log } = {}) {

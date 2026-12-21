@@ -11,7 +11,7 @@ crm-api ──POST /calls──▶ voice ──REST──▶ Plivo ──rings�
              audio ⇄ /ws ⇄ the engine (its tools save to crm-api)
 ```
 
-## Two engines, one setting
+## Three engines, one setting
 
 `LLM_PROVIDER` picks what answers the phone. The prompt, the save tools and the CRM side are the
 same, so calls can be compared like for like.
@@ -20,6 +20,7 @@ same, so calls can be compared like for like.
 | --- | --- | --- | --- |
 | `anthropic` (default) | Sarvam (speech to text) → Claude Haiku 5.5 → Sarvam Bulbul (text to speech) | `ANTHROPIC_API_KEY`, `SARVAM_API_KEY` | ~$0.15 |
 | `openai_realtime` | OpenAI Realtime (`gpt-realtime-2.1`) hears and speaks in one step | `OPENAI_API_KEY` | ~$0.50 |
+| `deepgram_agent` | Deepgram's Voice Agent runs the call: Flux listens, its own Claude Haiku 5.5 thinks, Aura-2 speaks (`deepgram_agent.py`, no Pipecat) | `DEEPGRAM_API_KEY` | ~$0.75 |
 
 Plus Plivo's call, about ₹3.80 (₹0.38/min), whichever engine runs. Costs are estimates from list
 prices in December 2026, not bills.
@@ -29,7 +30,7 @@ is built for Indian accents and languages. Realtime usually answers faster, soun
 handles people talking over it better. Switch the setting and redeploy to try the other; `/health`
 and each call's log line say which engine ran.
 
-`SPEECH_PROVIDER=deepgram_elevenlabs` swaps Sarvam for Deepgram nova-3 and ElevenLabs Flash
+`SPEECH_PROVIDER=deepgram` swaps Sarvam for Deepgram: Flux multilingual listens, Aura-2 speaks
 (about $0.05 more a call). `TAYRA_MODEL=claude-sonnet-5-5` swaps Haiku for Sonnet if Haiku
 struggles with the save tools (about $0.10 more a call). Claude's prompt is cached, so each reply
 re-reads the call so far at a tenth of the price.
@@ -51,14 +52,18 @@ re-reads the call so far at a tenth of the price.
 | `VOICE_SHARED_SECRET` | Same value as crm-api's `VOICE_SHARED_SECRET` (32+ characters) |
 | `PLIVO_AUTH_ID`, `PLIVO_AUTH_TOKEN` | Plivo console → API keys |
 | `PLIVO_FROM_NUMBER` | A Plivo voice number in E.164. Calling Indian mobiles needs an Indian number, which needs Plivo's KYC |
-| `LLM_PROVIDER` | `anthropic` (default) or `openai_realtime`. Gemini Live would slot in like Realtime |
+| `LLM_PROVIDER` | `anthropic` (default), `openai_realtime` or `deepgram_agent`. Gemini Live would slot in like Realtime |
 | `ANTHROPIC_API_KEY` | For `anthropic`. `TAYRA_MODEL` defaults to `claude-haiku-5-5` |
-| `SPEECH_PROVIDER` | For `anthropic`: `sarvam` (default) or `deepgram_elevenlabs` |
+| `SPEECH_PROVIDER` | For `anthropic`: `sarvam` (default) or `deepgram` |
 | `SARVAM_API_KEY` | For `sarvam`: speech to text (saaras:v4, realtime) and text to speech (bulbul:v4-flash) |
-| `SARVAM_LANGUAGE` | What Sarvam listens for and speaks. Default `en-IN`; e.g. `hi-IN` for Hindi |
+| `SARVAM_LANGUAGE` | The language Tayra speaks. Default `en-IN`; e.g. `hi-IN` for Hindi |
+| `SARVAM_STT_LANGUAGE` | What Sarvam listens for. Empty (default) detects it per answer, since callers mix Hindi and English |
+| `SARVAM_STT_MODE` | `codemix` (default) keeps mixed Hindi-English as spoken; `transcribe` or `translate` also work |
 | `SARVAM_VOICE` | Optional bulbul:v4-flash voice name from Sarvam's docs; empty uses Sarvam's default |
-| `DEEPGRAM_API_KEY` | For `deepgram_elevenlabs`: speech to text (nova-3). `DEEPGRAM_LANGUAGE` defaults to `en-IN` |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | For `deepgram_elevenlabs`: text to speech. `ELEVENLABS_MODEL` defaults to `eleven_flash_v2_5` |
+| `DEEPGRAM_API_KEY` | For `SPEECH_PROVIDER=deepgram` and `LLM_PROVIDER=deepgram_agent` |
+| `DEEPGRAM_LISTEN_MODEL`, `DEEPGRAM_LANGUAGE_HINTS` | How Deepgram listens. Default `flux-general-multi` hinted `en,hi`, so mixed Hindi-English answers aren't lost |
+| `DEEPGRAM_VOICE` | Tayra's Deepgram voice. Default `aura-2-thalia-en` |
+| `DEEPGRAM_MIP_OPT_OUT` | `true` (default) keeps calls out of Deepgram's model training |
 | `OPENAI_API_KEY` | For `openai_realtime` |
 | `OPENAI_REALTIME_MODEL` | Default `gpt-realtime-2.1` |
 | `OPENAI_VOICE` | Default `marin` |

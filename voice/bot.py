@@ -1,8 +1,10 @@
 """One onboarding call as a Pipecat pipeline, in one of two shapes (LLM_PROVIDER):
 
     anthropic:        Plivo in → Sarvam (speech to text) → Claude Haiku → Sarvam (text to speech) → Plivo out
-                      (SPEECH_PROVIDER=deepgram_elevenlabs swaps Sarvam for Deepgram and ElevenLabs)
+                      (SPEECH_PROVIDER=deepgram swaps Sarvam for Deepgram Flux and Aura-2)
     openai_realtime:  Plivo in → OpenAI Realtime (hears and speaks) → Plivo out
+
+(LLM_PROVIDER=deepgram_agent isn't a Pipecat pipeline: see deepgram_agent.py.)
 
 Same prompt, same tools, same CRM calls either way, so the two can be compared call for call.
 
@@ -72,29 +74,42 @@ def make_speech(cfg: Config):
         from pipecat.transcriptions.language import Language
         language = Language(cfg.sarvam_language)
         # Sarvam's realtime endpoint takes the call's 8 kHz audio as it is and decides when they've finished.
-        stt = SarvamRealtimeSTTService(api_key=cfg.sarvam_api_key,
-                                       settings=SarvamRealtimeSTTService.Settings(language=language))
+        # Callers switch between Hindi and English, so it detects the language rather than expecting one:
+        # held to en-IN, whole answers in Hindi came back empty and Tayra never heard them.
+        stt = SarvamRealtimeSTTService(api_key=cfg.sarvam_api_key, settings=SarvamRealtimeSTTService.Settings(
+            language=Language(cfg.sarvam_stt_language) if cfg.sarvam_stt_language else None,
+            mode=cfg.sarvam_stt_mode))
         voice = SarvamTTSService.Settings(model="bulbul:v4-flash", language=language)
         if cfg.sarvam_voice:
             voice.voice = cfg.sarvam_voice
         return stt, SarvamTTSService(api_key=cfg.sarvam_api_key, settings=voice)
-    if cfg.speech_provider == "deepgram_elevenlabs":
-        from pipecat.services.deepgram.stt import DeepgramSTTService
-        from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
-        return (DeepgramSTTService(api_key=cfg.deepgram_api_key,
-                                   settings=DeepgramSTTService.Settings(model="nova-3", language=cfg.deepgram_language)),
-                ElevenLabsTTSService(api_key=cfg.elevenlabs_api_key,
-                                     settings=ElevenLabsTTSService.Settings(voice=cfg.elevenlabs_voice_id, model=cfg.elevenlabs_model)))
-    raise ValueError(f"SPEECH_PROVIDER={cfg.speech_provider} isn't supported; use sarvam or deepgram_elevenlabs")
+    if cfg.speech_provider == "deepgram":
+        from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
+        from pipecat.services.deepgram.tts import DeepgramTTSService
+        from pipecat.transcriptions.language import Language
+        # Flux listens and decides when they've finished (no local voice detector needed); the multilingual
+        # model with Hindi and English hinted keeps mixed answers. Aura-2 speaks.
+        hints = [Language(h) for h in cfg.deepgram_language_hints] if cfg.deepgram_listen_model.endswith("-multi") else None
+        stt = DeepgramFluxSTTService(api_key=cfg.deepgram_api_key, settings=DeepgramFluxSTTService.Settings(
+            model=cfg.deepgram_listen_model, language_hints=hints))
+        return stt, DeepgramTTSService(api_key=cfg.deepgram_api_key, settings=DeepgramTTSService.Settings(voice=cfg.deepgram_voice))
+    raise ValueError(f"SPEECH_PROVIDER={cfg.speech_provider} isn't supported; use sarvam or deepgram")
 
 
 def make_aggregators(cfg: Config, context: LLMContext) -> LLMContextAggregatorPair:
     """Collects what each side said into the context. Sarvam decides when the caller has finished,
-    but its service also needs a local voice detector in the pipeline to time its replies."""
-    params = None
-    if cfg.llm_provider == "anthropic" and cfg.speech_provider == "sarvam":
+    but its service also needs a local voice detector in the pipeline to time its replies.
+
+    With separate ears (Claude), the caller is muted until Tayra's greeting has played: otherwise their
+    "hello" as they pick up starts a second greeting on top of the first."""
+    if cfg.llm_provider != "anthropic":
+        return LLMContextAggregatorPair(context)
+    from pipecat.turns.user_mute.mute_until_first_bot_complete_user_mute_strategy import (
+        MuteUntilFirstBotCompleteUserMuteStrategy)
+    params = LLMUserAggregatorParams(user_mute_strategies=[MuteUntilFirstBotCompleteUserMuteStrategy()])
+    if cfg.speech_provider == "sarvam":
         from pipecat.audio.vad.silero import SileroVADAnalyzer
-        params = LLMUserAggregatorParams(vad_analyzer=SileroVADAnalyzer())
+        params.vad_analyzer = SileroVADAnalyzer()
     return LLMContextAggregatorPair(context, user_params=params)
 
 
@@ -133,6 +148,9 @@ def transcript_of(context: LLMContext) -> list[dict]:
 
 
 async def run_call(websocket: WebSocket, call: CrmCall, cfg: Config) -> None:
+    if cfg.llm_provider == "deepgram_agent":
+        from deepgram_agent import run_agent_call
+        return await run_agent_call(websocket, call, cfg)
     state = CallState()
     context = LLMContext(messages=[{"role": "user", "content": OPENING}], tools=make_tools())
     error: str | None = None
