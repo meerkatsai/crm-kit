@@ -2,7 +2,7 @@
 
 Field CRM for field sales reps and complex B2B sales operations. It comes with the Tailwind design kit it is built from and the Postgres and TypeScript data primitives behind it. It is designed to run on the Meerkats backend (context layer, event layer and Human Command approvals).
 
-**Live app:** https://crm-kit-qd9h.onrender.com. Sign in to use your own organization's data, stored in Postgres through [`api/`](api/README.md), or open the demo (sample data, saved in your browser).
+**Live app:** https://crm-kit-wl2b.onrender.com. Sign in to use your own organization's data, stored in Postgres through [`api/`](api/README.md), or open the demo (sample data, saved in your browser).
 
 | Folder | What's in it |
 |---|---|

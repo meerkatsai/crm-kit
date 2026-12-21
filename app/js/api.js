@@ -6,7 +6,7 @@ const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
 export const API_URL = (() => {
   const q = new URLSearchParams(location.search).get("api");
   if (q) try { localStorage.setItem("fieldcrm.api", q); } catch {}
-  return (q || localStorage.getItem("fieldcrm.api") || (LOCAL ? "http://localhost:8787" : "https://crm-api-kqch.onrender.com")).replace(/\/$/, "");
+  return (q || localStorage.getItem("fieldcrm.api") || (LOCAL ? "http://localhost:8787" : "https://crm-api-p5jg.onrender.com")).replace(/\/$/, "");
 })();
 
 const K = { session: "fieldcrm.session", org: "fieldcrm.org", mode: "fieldcrm.mode" };
