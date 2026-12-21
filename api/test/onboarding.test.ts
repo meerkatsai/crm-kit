@@ -25,7 +25,7 @@ let app: ReturnType<typeof createApp>, noVoice: ReturnType<typeof createApp>;
 let db: Db;
 let alice: string, bob: string, dee: string, sam: string, samUnverified: string;
 let staffApp: ReturnType<typeof createApp>, domainStaffApp: ReturnType<typeof createApp>;
-const calls: { sessionId: string; token: string; to: string }[] = [];
+const calls: { sessionId: string; token: string; to: string; engine?: string | null }[] = [];
 const lookups: string[] = [];
 
 async function req(a: typeof app, token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -65,7 +65,9 @@ before(async () => {
   app = createApp({ ...base, voiceSecret: SECRET, voice: { placeCall: async (c) => { calls.push(c); return { callId: `call-${calls.length}` }; } } });
   noVoice = createApp(base);
   staffApp = createApp({ ...base, staffEmails: new Set(["sam@meerkats.test"]) });
-  domainStaffApp = createApp({ ...base, staffEmails: new Set(["@meerkats.test"]) });
+  domainStaffApp = createApp({ ...base, staffEmails: new Set(["@meerkats.test"]), voiceSecret: SECRET,
+    voice: { placeCall: async (c) => { calls.push(c); return { callId: `call-${calls.length}` }; },
+      engines: async () => ({ default: "openai_realtime", engines: ["openai_realtime", "claude_sarvam"] }) } });
   alice = await sign("auth-alice", "alice@alphapharma.in", "Alice Rao");
   bob = await sign("auth-bob", "bob@beta.test", "Bob");
   dee = await sign("auth-dee", "dee@gmail.com", "Dee");
@@ -370,5 +372,44 @@ describe("Meerkats staff", () => {
     assert.equal(r.json.session.org_name, "Alpha Pharma");
     assert.equal((await req(staffApp, sam, "GET", "/staff/onboarding/00000000-0000-4000-8000-000000000000")).status, 404);
     assert.equal((await req(staffApp, sam, "GET", "/staff/onboarding/not-an-id")).status, 404);
+  });
+});
+
+describe("staff pick the voice agent", () => {
+  const start = { phone: "+919812345678", locale: INDIA, call: true, consent: true };
+
+  test("staff see which agents have their keys", async () => {
+    const r = await req(domainStaffApp, sam, "GET", "/staff/voice-engines");
+    assert.deepEqual(r.json, { default: "openai_realtime", engines: ["openai_realtime", "claude_sarvam"] });
+    assert.equal((await req(domainStaffApp, alice, "GET", "/staff/voice-engines")).status, 404);
+  });
+
+  test("a staff call uses the agent picked, and the staff page shows it", async () => {
+    const r = await req(domainStaffApp, sam, "POST", "/onboarding", { ...start, engine: "claude_sarvam" });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(calls.at(-1)!.engine, "claude_sarvam");
+    const org = r.json.organization.id, id = r.json.onboarding.id;
+    let row = (await req(domainStaffApp, sam, "GET", `/staff/onboarding/${id}`)).json.session;
+    assert.equal(row.engine, "claude_sarvam");
+
+    // Call again with another agent: the session records the latest.
+    await db.asMember("auth-sam", org, (tx) => tx.query("update crm.onboarding_sessions set status = 'no_answer'"));
+    const again = await req(domainStaffApp, sam, "POST", `/orgs/${org}/onboarding/call`, { engine: "openai_realtime" });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    assert.equal(calls.at(-1)!.engine, "openai_realtime");
+    row = (await req(domainStaffApp, sam, "GET", "/staff/onboarding")).json.sessions.find((x: Json) => x.id === id);
+    assert.equal(row.engine, "openai_realtime");
+
+    // No choice: the voice service's default, recorded as null.
+    await db.asMember("auth-sam", org, (tx) => tx.query("update crm.onboarding_sessions set status = 'no_answer'"));
+    await req(domainStaffApp, sam, "POST", `/orgs/${org}/onboarding/call`);
+    assert.equal(calls.at(-1)!.engine, null);
+    assert.equal((await req(domainStaffApp, sam, "GET", `/staff/onboarding/${id}`)).json.session.engine, null);
+  });
+
+  test("customers can't pick the agent", async () => {
+    const r = await req(domainStaffApp, dee, "POST", "/onboarding", { ...start, engine: "claude_sarvam" });
+    assert.equal(r.status, 403);
+    assert.equal((await req(domainStaffApp, sam, "POST", "/onboarding", { ...start, engine: "gemini_live" })).status, 400);
   });
 });

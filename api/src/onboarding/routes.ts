@@ -6,7 +6,8 @@ import type { Db, OrgContext, Tx } from "../db.js";
 import { HttpError, notFound } from "../errors.js";
 import { hashToken, parse, parseId, requirePermission } from "../http.js";
 import { applySetup, locale, parseSection, SECTION_NAMES, setupSchema, TEAM_SIZES } from "./setup.js";
-import { VoiceError, type VoiceService } from "./voice.js";
+import { isStaff } from "../staff.js";
+import { ENGINES, type Engine, VoiceError, type VoiceService } from "./voice.js";
 import { companyDomain, lookUpWebsite, type Website } from "./website.js";
 
 // Voice onboarding: the About-you page, Tayra's call, and the setup an admin reviews and applies.
@@ -29,6 +30,8 @@ export interface OnboardingDeps {
   voiceSecret?: string;
   maxOwnedOrgs: number;
   lookUpWebsite?: (domain: string) => Promise<Website | null>;
+  /** Meerkats staff may pick the voice agent for a call, to compare them. */
+  staffEmails: ReadonlySet<string>;
   log: (message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -45,6 +48,8 @@ const aboutYou = z.object({
   locale: locale.required(),
   call: z.boolean().default(true),
   consent: z.boolean().default(false),
+  /** Meerkats staff only: which voice agent calls. */
+  engine: z.enum(ENGINES).optional(),
 }).refine((v) => !v.call || v.consent, { path: ["consent"], message: "Agree to the recorded call, or set up without one." })
   .refine((v) => v.call || (v.company && v.industry && v.role && v.teamSize), { path: ["company"],
     message: "Fill in your company, industry, role and team size, or let Tayra call you." });
@@ -70,6 +75,7 @@ export function mountOnboarding(
   authed.post("/onboarding", async (c) => {
     const body = parse(aboutYou, await c.req.json().catch(() => null));
     const identity = c.get("identity");
+    const engine = engineFor(identity, body.engine);
     const domain = companyDomain(identity.email);
     const website = domain ? await lookUp(domain) : null;
     const name = body.company ?? interimName(website, domain);
@@ -101,7 +107,7 @@ export function mountOnboarding(
     deps.log("onboarding started", { orgId, call: body.call });
 
     const ctx = { orgId, userId: created.userId };
-    if (body.call) await callNow(ctx, created.sessionId);
+    if (body.call) await callNow(ctx, created.sessionId, engine);
     const session = await deps.db.inOrg(ctx, (tx) => latest(tx));
     return c.json({ organization: { id: orgId, name }, onboarding: session }, 201);
   });
@@ -110,13 +116,15 @@ export function mountOnboarding(
   org.get("/onboarding", (c) => inOrg(c, async (tx) => c.json({ onboarding: await latest(tx), calls: !!deps.voice })));
 
   org.post("/onboarding/call", async (c) => {
+    const body = parse(z.object({ engine: z.enum(ENGINES).optional() }), await c.req.json().catch(() => ({})));
+    const engine = engineFor(c.get("identity"), body.engine);
     const id = await inOrg(c, async (tx) => {
       await requirePermission(tx, "admin.org");
       const s = await latest(tx);
       if (!s) throw notFound();
       return s.id as string;
     });
-    await callNow(c.get("ctx"), id);
+    await callNow(c.get("ctx"), id, engine);
     return inOrg(c, async (tx) => c.json({ onboarding: await latest(tx) }));
   });
 
@@ -259,13 +267,20 @@ export function mountOnboarding(
   });
 
   // ---------- helpers ----------
+  /** The voice agent a person asked for: staff only, to compare agents. */
+  function engineFor(identity: Identity, engine: Engine | undefined): Engine | null {
+    if (!engine) return null;
+    if (!isStaff(identity, deps.staffEmails)) throw new HttpError(403, "Only the Meerkats team can choose the voice agent.");
+    return engine;
+  }
+
   async function latest(tx: Tx) {
     const { rows } = await tx.query(`select ${SESSION_COLS} from crm.onboarding_sessions order by created_at desc limit 1`);
     return rows[0] ?? null;
   }
 
   /** Gives the session a fresh one-call token and asks the voice service to ring them. */
-  async function callNow(ctx: OrgContext, sessionId: string) {
+  async function callNow(ctx: OrgContext, sessionId: string, engine: Engine | null = null) {
     const token = randomBytes(32).toString("base64url");
     const phone = await deps.db.inOrg(ctx, async (tx) => {
       const { rows: [s] } = await tx.query<{ phone: string; status: string; call_attempts: number; consent_at: Date | null }>(
@@ -277,13 +292,13 @@ export function mountOnboarding(
       if (!s.consent_at) await tx.query("update crm.onboarding_sessions set consent_at = now() where id = $1", [sessionId]);
       const error = deps.voice ? null : "Calls aren't switched on for this server yet.";
       await tx.query(`update crm.onboarding_sessions set status = $2, call_token_hash = $3, call_attempts = call_attempts + 1,
-          call_error = $4, call_id = null, call_started_at = null, call_ended_at = null, updated_at = now() where id = $1`,
-      [sessionId, error ? "failed" : "calling", error ? null : hashToken(token), error]);
+          call_error = $4, call_id = null, call_started_at = null, call_ended_at = null, engine = $5, updated_at = now() where id = $1`,
+      [sessionId, error ? "failed" : "calling", error ? null : hashToken(token), error, engine]);
       return error ? null : s.phone;
     });
     if (!phone || !deps.voice) return;
     try {
-      const { callId } = await deps.voice.placeCall({ sessionId, token, to: phone });
+      const { callId } = await deps.voice.placeCall({ sessionId, token, to: phone, engine });
       await deps.db.inOrg(ctx, (tx) => tx.query("update crm.onboarding_sessions set call_id = $2 where id = $1", [sessionId, callId]));
     } catch (err) {
       const message = err instanceof VoiceError ? err.message : "Couldn't place the call. Try again in a minute.";

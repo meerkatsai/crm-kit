@@ -318,10 +318,10 @@ export function createApp(deps: AppDeps) {
   }));
 
   mountOnboarding(app, authed, org, inOrg, { db: deps.db, voice: deps.voice, voiceSecret: deps.voiceSecret,
-    maxOwnedOrgs: deps.maxOwnedOrgs, lookUpWebsite: deps.lookUpWebsite, log });
+    maxOwnedOrgs: deps.maxOwnedOrgs, lookUpWebsite: deps.lookUpWebsite, staffEmails, log });
 
   for (const r of RESOURCES) mountResource(org, r);
-  mountStaff(authed, { db: deps.db, staffEmails });
+  mountStaff(authed, { db: deps.db, staffEmails, voice: deps.voice });
 
   authed.route("/orgs/:orgId", org);
   app.route("/", authed);

@@ -1,6 +1,7 @@
 // Voice onboarding: About you → a call with Tayra → review the setup → import → tomorrow's plan → invite.
 // Follows "Onboarding flow: voice-configured CRM". Nothing in the CRM changes until Apply.
 import * as api from "./api.js";
+import * as cloud from "./cloud.js";
 import { COUNTRIES, byIso, countryFromPhone, toE164, guessTimezone, DAYS, DATE_FORMATS, TEAM_SIZES, INDUSTRIES, ROLES } from "./countries.js";
 import { esc, I } from "./ui.js";
 
@@ -46,6 +47,24 @@ const wirePhone = (getCountry, setCountry) => {
   $("ab-cc").onchange = (e) => setCountry(byIso(e.target.value));
   $("ab-ph").oninput = (e) => { const c = countryFromPhone(e.target.value); if (c && c.dial !== getCountry().dial) { $("ab-cc").value = c.iso; setCountry(c); } };
 };
+// ---------- Meerkats staff: pick the voice agent for a test call ----------
+export const ENGINE_LABELS = { openai_realtime: "GPT Realtime (OpenAI)", claude_sarvam: "Claude Haiku 5.5 + Sarvam",
+  claude_deepgram: "Claude Haiku 5.5 + Deepgram and ElevenLabs" };
+/** Fills the slot with the voice agent picker, for staff only. Agents without their keys are shown, but can't be picked. */
+async function enginePicker() {
+  const slot = $("eng-slot");
+  if (!slot || !cloud.info().identity?.staff) return;
+  let r;
+  try { r = await api.call("GET", "/staff/voice-engines"); } catch { return; }
+  if (!$("eng-slot")) return;
+  const def = r.default ? ENGINE_LABELS[r.default] || r.default : "";
+  slot.innerHTML = `<div class="rounded-btn border border-line p-3"><label class="label" for="eng-pick">Voice agent <span class="text-fg-subtle">· Meerkats team only</span></label>
+    <select id="eng-pick" class="select h-8 text-ui"><option value="">${esc(def ? `Default: ${def}` : "Default")}</option>${Object.entries(ENGINE_LABELS).map(([k, l]) =>
+      `<option value="${k}" ${r.engines.includes(k) ? "" : "disabled"}>${esc(l)}${r.engines.includes(k) ? "" : " (keys not set)"}</option>`).join("")}</select>
+    ${r.error ? `<p class="t-help mt-1 text-danger-ink">${esc(r.error)}</p>` : ""}</div>`;
+}
+const pickedEngine = () => $("eng-pick")?.value || undefined;
+
 async function start(form, body) {
   busy(form, true); errorLine(form, "");
   try {
@@ -64,6 +83,7 @@ export function aboutYou(identity, { onBack } = {}) {
     <p class="t-help mt-1">Tayra, our AI assistant, calls you and sets up the CRM from your answers. It takes about ten minutes.</p>
     <form id="ab-form" class="mt-4 space-y-3" novalidate>
       ${phoneField(country, "Tayra calls this number. Typing +code picks the country.")}
+      <div id="eng-slot"></div>
       <p class="form-error text-label text-danger-ink" role="alert"></p>
       <button class="btn btn-primary w-full">${I("phone", "size-4")} Call me now</button>
       <p class="t-help text-center">The call is recorded to set up your CRM.</p>
@@ -75,12 +95,13 @@ export function aboutYou(identity, { onBack } = {}) {
   $("ab-back").onclick = onBack || (async () => { await api.signOut(); location.reload(); });
   $("ab-nocall").onclick = () => setUpYourself(identity, { onBack: () => aboutYou(identity, { onBack }) });
   $("ab-ph").focus();
+  enginePicker();
   form.onsubmit = (e) => {
     e.preventDefault();
     const phone = toE164($("ab-ph").value, country);
     if (!phone) return errorLine(form, "Enter your mobile number, with its country code if it's not from the country picked.");
     // The country, currency and time zone come from the number; Tayra confirms them on the call.
-    start(form, { phone, locale: localeFor(country), call: true, consent: true });
+    start(form, { phone, locale: localeFor(country), call: true, consent: true, engine: pickedEngine() });
   };
 }
 
@@ -196,7 +217,7 @@ function callScreen(s) {
       const done = covered(draft, k, also);
       return `<li class="flex items-center gap-2 text-ui ${done ? "text-fg" : "text-fg-subtle"}"><span class="grid size-5 place-items-center rounded-full ${done ? "bg-success text-white" : "border border-line"}">${done ? I("check", "size-3") : ""}</span>${esc(label)}</li>`;
     }).join("")}</ul>
-    ${live ? "" : `<div class="mt-5 flex flex-wrap gap-2">${s.call_attempts < 5 ? `<button class="btn btn-primary" id="cl-again">${I("phone", "size-4")} Call me again</button>` : ""}<button class="btn btn-secondary" id="cl-manual">Set up without a call</button></div>`}
+    ${live ? "" : `<div id="eng-slot" class="mt-5"></div><div class="mt-3 flex flex-wrap gap-2">${s.call_attempts < 5 ? `<button class="btn btn-primary" id="cl-again">${I("phone", "size-4")} Call me again</button>` : ""}<button class="btn btn-secondary" id="cl-manual">Set up without a call</button></div>`}
     <p class="form-error mt-3 text-label text-danger-ink" role="alert"></p>
   </div>
   <p class="t-help mt-3 text-center"><button class="underline" id="cl-later">Finish later and go to the CRM</button></p>`);
@@ -204,11 +225,12 @@ function callScreen(s) {
   const card = document.querySelector(".card");
   if ($("cl-again")) $("cl-again").onclick = async () => {
     $("cl-again").disabled = true;
-    try { callScreen((await api.org("POST", "/onboarding/call")).onboarding); } catch (err) { $("cl-again").disabled = false; errorLine(card, err.message); }
+    try { callScreen((await api.org("POST", "/onboarding/call", { engine: pickedEngine() })).onboarding); } catch (err) { $("cl-again").disabled = false; errorLine(card, err.message); }
   };
   if ($("cl-manual")) $("cl-manual").onclick = async () => {
     try { reviewScreen((await api.org("PUT", "/onboarding/draft", s.draft || {})).onboarding, true); } catch (err) { errorLine(card, err.message); }
   };
+  if (!live && $("cl-again")) enginePicker();
   $("cl-later").onclick = async () => { if (!live) await api.org("POST", "/onboarding/skip").catch(() => {}); location.reload(); };
 
   if (live || s.status === "ready") {

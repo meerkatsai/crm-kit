@@ -4,6 +4,7 @@ import type { Identity } from "./auth/identity.js";
 import type { Db } from "./db.js";
 import { notFound } from "./errors.js";
 import { parseId } from "./http.js";
+import { VoiceError, type VoiceService } from "./onboarding/voice.js";
 
 // Meerkats staff: pages that look across organizations, for people whose verified email is in
 // STAFF_EMAILS. Everyone else gets a plain 404, so the routes don't show up for customers.
@@ -19,10 +20,17 @@ export function isStaff(identity: Identity, staffEmails: ReadonlySet<string>): b
   return at > 0 && (staffEmails.has(email) || staffEmails.has(email.slice(at)));
 }
 
-export function mountStaff(authed: Hono<{ Variables: Vars }>, deps: { db: Db; staffEmails: ReadonlySet<string> }) {
+export function mountStaff(authed: Hono<{ Variables: Vars }>, deps: { db: Db; staffEmails: ReadonlySet<string>; voice?: VoiceService }) {
   authed.use("/staff/*", async (c, next) => {
     if (!isStaff(c.get("identity"), deps.staffEmails)) throw notFound();
     await next();
+  });
+
+  /** The voice agents a staff member can pick for a test call: those with their keys set. */
+  authed.get("/staff/voice-engines", async (c) => {
+    if (!deps.voice?.engines) return c.json({ default: null, engines: [] });
+    try { return c.json(await deps.voice.engines()); }
+    catch (err) { return c.json({ default: null, engines: [], error: err instanceof VoiceError ? err.message : "Couldn't reach the calling service." }); }
   });
 
   /** Onboarding calls across all organizations, newest first. */

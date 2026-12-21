@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+# The voice agents a call can use. The service's own settings pick the default; Meerkats staff can
+# pick another per call to compare them. Each needs its own keys (see Config.missing).
+ENGINES: dict[str, dict[str, str]] = {
+    "openai_realtime": {"llm_provider": "openai_realtime"},
+    "claude_sarvam": {"llm_provider": "anthropic", "speech_provider": "sarvam"},
+    "claude_deepgram": {"llm_provider": "anthropic", "speech_provider": "deepgram_elevenlabs"},
+}
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,22 @@ class Config:
         else:
             need["LLM_PROVIDER"] = ""
         return [k for k, v in need.items() if not v]
+
+    def with_engine(self, key: str) -> "Config":
+        """These settings with another voice agent for one call. Raises KeyError for an unknown one."""
+        return replace(self, **ENGINES[key])
+
+    @property
+    def engine_key(self) -> str | None:
+        """The default voice agent, as one of ENGINES' keys."""
+        for key, over in ENGINES.items():
+            if all(getattr(self, k) == v for k, v in over.items()):
+                return key
+        return None
+
+    def available_engines(self) -> list[str]:
+        """The voice agents that have every key they need."""
+        return [k for k in ENGINES if not self.with_engine(k).missing()]
 
     @property
     def engine(self) -> str:

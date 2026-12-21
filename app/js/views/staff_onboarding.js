@@ -1,7 +1,7 @@
 // Meerkats staff: every organization's onboarding calls with Tayra, to check how they go.
 // Only staff see this page; the API answers 404 to everyone else.
 import * as api from "../api.js";
-import { setupSummary } from "../onboarding.js";
+import { ENGINE_LABELS, setupSummary } from "../onboarding.js";
 import { esc, I, ago, statusChip } from "../ui.js";
 
 const STATUS = {
@@ -15,6 +15,7 @@ const inFilter = (s, f) => f === "all" || (f === "attention" ? ["failed", "no_an
 
 const S = { status: "idle", error: "", list: [], filter: "all", search: "", open: null, detail: null, detailError: "" };
 const rr = () => window.__rerender();
+const agent = (e) => (e ? ENGINE_LABELS[e] || e : "Default agent");
 const chip = (status) => { const [t, tone] = STATUS[status] || [status, "neutral"]; return statusChip(tone, t); };
 
 function duration(a, b) {
@@ -61,7 +62,7 @@ function list() {
     <td class="font-medium">${esc(s.org_name)}</td>
     <td><p>${esc(s.person)}</p><p class="text-caption text-fg-subtle">${esc(s.email)} · ${esc(s.phone)}</p></td>
     <td>${chip(s.status)}${s.call_error ? `<p class="mt-1 max-w-56 truncate text-caption text-danger-ink" title="${esc(s.call_error)}">${esc(s.call_error)}</p>` : ""}</td>
-    <td class="text-fg-muted">${s.call_started_at ? `${duration(s.call_started_at, s.call_ended_at) || "on now"} · ${s.turns} turns` : s.call_attempts ? `${s.call_attempts} tries` : "—"}</td>
+    <td class="text-fg-muted"><p>${s.call_started_at ? `${duration(s.call_started_at, s.call_ended_at) || "on now"} · ${s.turns} turns` : s.call_attempts ? `${s.call_attempts} tries` : "—"}</p>${s.call_attempts ? `<p class="text-caption text-fg-subtle">${esc(agent(s.engine))}</p>` : ""}</td>
     <td class="text-fg-muted">${s.sections?.length ? `${s.sections.length} section${s.sections.length === 1 ? "" : "s"}` : "—"}</td></tr>`).join("")
     || `<tr><td colspan="6" class="text-center text-fg-subtle">${S.list.length ? "No calls match." : "No onboarding calls yet."}</td></tr>`}
   </tbody></table></div>`;
@@ -83,7 +84,7 @@ function detail() {
     <div><p class="text-subheading">${esc(s.org_name)}</p><p class="t-help mt-0.5">${esc(s.person)} · ${esc(s.email)} · ${esc(s.phone)}</p></div>${chip(s.status)}</div>
     <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
       ${fact("Started", esc(when(s.created_at)))}${fact("Call length", esc(duration(s.call_started_at, s.call_ended_at)))}
-      ${fact("Call attempts", esc(s.call_attempts))}${fact("Applied", esc(s.applied_at ? when(s.applied_at) : ""))}</div>
+      ${fact("Voice agent", esc(s.call_attempts ? agent(s.engine) : ""))}${fact("Applied", esc(s.applied_at ? when(s.applied_at) : ""))}</div>
     ${s.call_error ? `<p class="mt-3 rounded-btn bg-danger-tint p-2 text-ui text-danger-ink">${esc(s.call_error)}</p>` : ""}
     ${p.company || site ? `<p class="t-help mt-3">${p.company ? "From the start screen" : "Website found"}: ${esc([p.company, p.industry, p.role, p.teamSize && `team ${p.teamSize}`, p.city, site].filter(Boolean).join(" · "))}</p>` : ""}</div>
   <div class="grid gap-3 lg:grid-cols-2">

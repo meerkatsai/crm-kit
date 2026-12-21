@@ -140,6 +140,31 @@ def test_place_call_refuses_bad_numbers_and_says_what_is_missing():
     assert r.status_code == 503 and "PLIVO_AUTH_ID" in r.json()["error"] and "ANTHROPIC_API_KEY" in r.json()["error"]
 
 
+def test_each_call_can_pick_a_voice_agent_that_has_its_keys():
+    h = {"x-voice-secret": "s" * 40}
+    body = {"session_id": "s1", "token": "t" * 40, "to": "+919876543210"}
+    c, _ = client()  # Claude + Sarvam by default; no OpenAI key
+    health = c.get("/health").json()
+    assert health["default"] == "claude_sarvam"
+    assert health["engines"] == ["claude_sarvam", "claude_deepgram"], "only agents with every key they need"
+    r = c.post("/calls", json={**body, "engine": "openai_realtime"}, headers=h)
+    assert r.status_code == 503 and "OPENAI_API_KEY" in r.json()["error"]
+    assert c.post("/calls", json={**body, "engine": "gemini"}, headers=h).status_code == 400
+    assert c.post("/calls", json={**body, "engine": "claude_deepgram"}, headers=h).status_code == 200
+    p = next(iter(c.app.state.pending.values()))
+    assert p.cfg.llm_provider == "anthropic" and p.cfg.speech_provider == "deepgram_elevenlabs"
+
+    both = Config(**{**CFG.__dict__, "openai_api_key": "ok", "llm_provider": "openai_realtime"})
+    c2, _ = client(both)
+    assert c2.get("/health").json()["default"] == "openai_realtime"
+    assert c2.post("/calls", json={**body, "engine": "claude_sarvam"}, headers=h).status_code == 200
+    p = next(iter(c2.app.state.pending.values()))
+    assert p.cfg.llm_provider == "anthropic" and p.cfg.speech_provider == "sarvam" and p.cfg.openai_api_key == "ok"
+    c3, _ = client(both)
+    c3.post("/calls", json=body, headers=h)
+    assert next(iter(c3.app.state.pending.values())).cfg.llm_provider == "openai_realtime", "no choice: the default"
+
+
 def signed(url, form, token="plivo-token", nonce="12345"):
     sig = get_signature_v3(token, construct_post_url(url, dict(form)), nonce).decode()
     return {"x-plivo-signature-v3": sig, "x-plivo-signature-v3-nonce": nonce}

@@ -38,6 +38,7 @@ class Pending:
     session_id: str
     token: str
     created: float
+    cfg: Config | None = None     # this call's settings, with the voice agent it asked for
     answered: bool = False
     connected: bool = False
 
@@ -81,7 +82,8 @@ def create_app(cfg: Config | None = None, http: httpx.AsyncClient | None = None,
     @app.get("/health")
     async def health():
         missing = cfg.missing()
-        return {"ok": True, "ready": not missing, "missing": missing, "engine": cfg.engine}
+        return {"ok": True, "ready": not missing, "missing": missing, "engine": cfg.engine,
+                "default": cfg.engine_key, "engines": cfg.available_engines()}
 
     @app.post("/calls")
     async def place_call(request: Request):
@@ -90,14 +92,20 @@ def create_app(cfg: Config | None = None, http: httpx.AsyncClient | None = None,
         session_id, token, to = str(body.get("session_id", "")), str(body.get("token", "")), str(body.get("to", ""))
         if not session_id or len(token) < 20 or not E164.match(to):
             return JSONResponse({"error": "A call needs a session, its token and a number in E.164."}, 400)
-        missing = cfg.missing()
+        engine = body.get("engine")
+        try:
+            call_cfg = cfg.with_engine(str(engine)) if engine else cfg
+        except KeyError:
+            return JSONResponse({"error": "That voice agent doesn't exist."}, 400)
+        missing = call_cfg.missing()
         if missing:
-            return JSONResponse({"error": "Calls aren't set up yet on the voice service (missing " + ", ".join(missing) + ")."}, 503)
+            return JSONResponse({"error": "Calls aren't set up yet on the voice service for that voice agent (missing "
+                                 + ", ".join(missing) + ")."}, 503)
         if cfg.allowed_countries and not to.startswith(cfg.allowed_countries):
             return JSONResponse({"error": "Tayra can't call numbers in that country yet."}, 400)
         sweep()
         ref = secrets.token_urlsafe(24)
-        pending[ref] = Pending(session_id, token, time.time())
+        pending[ref] = Pending(session_id, token, time.time(), call_cfg)
         client = http or httpx.AsyncClient(timeout=15)
         try:
             res = await client.post(f"https://api.plivo.com/v1/Account/{cfg.plivo_auth_id}/Call/",
@@ -117,7 +125,7 @@ def create_app(cfg: Config | None = None, http: httpx.AsyncClient | None = None,
             logger.warning(f"Plivo refused the call: {res.status_code} {res.text[:300]}")
             return JSONResponse({"error": "The phone provider refused the call. Check the number and try again."}, 502)
         call_id = res.json().get("request_uuid")
-        logger.info(f"calling for session {session_id}")
+        logger.info(f"calling for session {session_id} with {call_cfg.engine}")
         return {"call_id": call_id}
 
     @app.post("/plivo/answer")
@@ -157,7 +165,7 @@ def create_app(cfg: Config | None = None, http: httpx.AsyncClient | None = None,
             return
         p.connected = True
         await websocket.accept()
-        await run_call(websocket, crm_call(p), cfg)
+        await run_call(websocket, crm_call(p), p.cfg or cfg)
         pending.pop(ref, None)
 
     return app
